@@ -1,6 +1,5 @@
 /**
- * Minimal TradFlow API surface until full backend lands.
- * Health + readiness JSON for ops / scorecard probes.
+ * TradFlow API — health, member desk, bots + station (paper default).
  */
 import http from 'node:http';
 import {
@@ -9,6 +8,20 @@ import {
   verifyCaptainPassword,
   verifyCaptainToken,
 } from './captainAuth.mjs';
+import {
+  fireBot,
+  getBotsStatus,
+  getStationStatus,
+  goLive,
+  killBot,
+  killSwitch,
+} from './botStore.mjs';
+import {
+  clientError,
+  jsonHeaders,
+  pickCorsOrigin,
+  rateLimitFire,
+} from './httpSecurity.mjs';
 import {
   getMemberProfile,
   loginMember,
@@ -26,12 +39,14 @@ const PORT = Number(process.env.PORT || 4100);
 
 const readiness = {
   service: 'tradeflow-api',
-  version: '1.0.0',
-  mode: 'stub',
-  redis: process.env.REDIS_URL || null,
+  version: '1.1.0',
+  mode: 'member_desk+bots_json',
+  redis: process.env.REDIS_URL ? 'configured' : null,
   prefix: process.env.REDIS_PREFIX || 'tradeflow:',
   captain: captainAuthConfigured(),
   member_auth: true,
+  bots_persistence: 'json_vps',
+  supabase_linked: false,
   surfaces: {
     marketing: true,
     os: true,
@@ -63,31 +78,61 @@ function bearerToken(req) {
   return h.slice(7).trim();
 }
 
+function json(req, res, code, body) {
+  res.writeHead(code, jsonHeaders(req));
+  res.end(JSON.stringify(body));
+}
+
+function logInfo(msg, meta = {}) {
+  console.log(
+    JSON.stringify({
+      level: 'info',
+      msg,
+      ...meta,
+      at: new Date().toISOString(),
+    }),
+  );
+}
+
+function logError(msg, meta = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      msg,
+      ...meta,
+      at: new Date().toISOString(),
+    }),
+  );
+}
+
 const server = http.createServer(async (req, res) => {
   const url = (req.url || '/').split('?')[0];
-  const json = (code, body) => {
-    res.writeHead(code, {
-      'Content-Type': 'application/json; charset=utf-8',
-      'Access-Control-Allow-Origin': '*',
-    });
-    res.end(JSON.stringify(body));
-  };
 
   if (req.method === 'OPTIONS') {
+    const origin = pickCorsOrigin(req);
+    if (!origin) {
+      res.writeHead(403);
+      return res.end();
+    }
     res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      Vary: 'Origin',
     });
     return res.end();
   }
 
   if (url === '/health' || url === '/api/health' || url === '/healthz') {
-    return json(200, { ok: true, service: 'tradeflow-api' });
+    return json(req, res, 200, { ok: true, service: 'tradeflow-api' });
   }
 
   if (url === '/readiness' || url === '/api/readiness') {
-    return json(200, { ok: true, ...readiness, scanned_at: new Date().toISOString() });
+    return json(req, res, 200, {
+      ok: true,
+      ...readiness,
+      scanned_at: new Date().toISOString(),
+    });
   }
 
   if (
@@ -95,16 +140,16 @@ const server = http.createServer(async (req, res) => {
     req.method === 'POST'
   ) {
     if (!captainAuthConfigured()) {
-      return json(503, { ok: false, error: 'captain_auth_not_configured' });
+      return json(req, res, 503, { ok: false, error: 'captain_auth_not_configured' });
     }
     try {
       const body = await readJsonBody(req);
       if (!verifyCaptainPassword(body.password ?? '')) {
-        return json(401, { ok: false, error: 'invalid_password' });
+        return json(req, res, 401, { ok: false, error: 'invalid_password' });
       }
-      return json(200, { ok: true, token: issueCaptainToken() });
+      return json(req, res, 200, { ok: true, token: issueCaptainToken() });
     } catch {
-      return json(400, { ok: false, error: 'invalid_json' });
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
     }
   }
 
@@ -114,9 +159,9 @@ const server = http.createServer(async (req, res) => {
   ) {
     const token = bearerToken(req);
     if (!token || !verifyCaptainToken(token)) {
-      return json(401, { ok: false, error: 'invalid_session' });
+      return json(req, res, 401, { ok: false, error: 'invalid_session' });
     }
-    return json(200, { ok: true, role: 'captain' });
+    return json(req, res, 200, { ok: true, role: 'captain' });
   }
 
   if (
@@ -127,12 +172,13 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const result = loginMember(body.email ?? '', body.password ?? '');
       if (!result.ok) {
-        return json(401, { ok: false, error: result.error });
+        return json(req, res, 401, { ok: false, error: result.error });
       }
       const email = body.email.trim().toLowerCase();
-      return json(200, { ok: true, token: result.token, email });
+      logInfo('member_login', { email });
+      return json(req, res, 200, { ok: true, token: result.token, email });
     } catch {
-      return json(400, { ok: false, error: 'invalid_json' });
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
     }
   }
 
@@ -144,12 +190,12 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req);
       const result = registerMember(body.email ?? '', body.password ?? '');
       if (!result.ok) {
-        return json(400, { ok: false, error: result.error });
+        return json(req, res, 400, { ok: false, error: result.error });
       }
       const email = body.email.trim().toLowerCase();
-      return json(200, { ok: true, token: result.token, email });
+      return json(req, res, 200, { ok: true, token: result.token, email });
     } catch {
-      return json(400, { ok: false, error: 'invalid_json' });
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
     }
   }
 
@@ -160,9 +206,9 @@ const server = http.createServer(async (req, res) => {
     const token = bearerToken(req);
     const email = token ? verifyMemberToken(token) : null;
     if (!email) {
-      return json(401, { ok: false, error: 'invalid_session' });
+      return json(req, res, 401, { ok: false, error: 'invalid_session' });
     }
-    return json(200, { ok: true, role: 'member', email });
+    return json(req, res, 200, { ok: true, role: 'member', email });
   }
 
   const authToken = bearerToken(req);
@@ -173,13 +219,13 @@ const server = http.createServer(async (req, res) => {
     req.method === 'GET'
   ) {
     if (!memberEmail) {
-      return json(401, { ok: false, error: 'invalid_session' });
+      return json(req, res, 401, { ok: false, error: 'invalid_session' });
     }
     const user = getMemberProfile(memberEmail);
     if (!user) {
-      return json(404, { ok: false, error: 'not_found' });
+      return json(req, res, 404, { ok: false, error: 'not_found' });
     }
-    return json(200, { ok: true, profile: publicProfile(user) });
+    return json(req, res, 200, { ok: true, profile: publicProfile(user) });
   }
 
   if (
@@ -187,21 +233,109 @@ const server = http.createServer(async (req, res) => {
     req.method === 'POST'
   ) {
     if (!memberEmail) {
-      return json(401, { ok: false, error: 'invalid_session' });
+      return json(req, res, 401, { ok: false, error: 'invalid_session' });
     }
     try {
       const body = await readJsonBody(req);
       const result = saveMemberOnboarding(memberEmail, body);
       if (!result.ok) {
-        return json(400, { ok: false, error: result.error });
+        return json(req, res, 400, { ok: false, error: result.error });
       }
-      return json(200, { ok: true, profile: result.profile });
+      return json(req, res, 200, { ok: true, profile: result.profile });
     } catch {
-      return json(400, { ok: false, error: 'invalid_json' });
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
     }
   }
 
-  return json(404, { ok: false, error: 'not_found', hint: 'Use /api/health or /api/readiness' });
+  if (
+    (url === '/api/bots/status' || url === '/bots/status') &&
+    req.method === 'GET'
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const status = getBotsStatus(memberEmail);
+    return json(req, res, 200, { ok: true, ...status });
+  }
+
+  if (
+    (url === '/api/station/status' || url === '/station/status') &&
+    req.method === 'GET'
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const status = getStationStatus(memberEmail);
+    return json(req, res, 200, { ok: true, ...status });
+  }
+
+  const botFire = url.match(/^\/api\/bots\/([a-z]+)\/fire$/);
+  if (botFire && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const botId = botFire[1];
+    if (!rateLimitFire(memberEmail, botId)) {
+      return json(req, res, 429, clientError('rate_limited', 'Max 1 fire / 2s'));
+    }
+    const result = fireBot(memberEmail, botId);
+    if (!result.ok) {
+      return json(req, res, result.code || 400, result);
+    }
+    logInfo('bot_fire', { email: memberEmail, botId });
+    return json(req, res, 200, result);
+  }
+
+  const botKill = url.match(/^\/api\/bots\/([a-z]+)\/kill$/);
+  if (botKill && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const result = killBot(memberEmail, botKill[1]);
+    if (!result.ok) {
+      return json(req, res, result.code || 400, result);
+    }
+    logInfo('bot_kill', { email: memberEmail, botId: botKill[1] });
+    return json(req, res, 200, result);
+  }
+
+  if (
+    (url === '/api/station/go-live' || url === '/station/go-live') &&
+    req.method === 'POST'
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const result = goLive(memberEmail);
+    if (!result.ok) {
+      return json(req, res, result.code || 409, result);
+    }
+    logInfo('station_go_live', { email: memberEmail });
+    return json(req, res, 200, result);
+  }
+
+  if (
+    (url === '/api/station/kill-switch' || url === '/station/kill-switch') &&
+    req.method === 'POST'
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const result = killSwitch(memberEmail);
+    logInfo('station_kill_switch', { email: memberEmail });
+    return json(req, res, 200, result);
+  }
+
+  return json(req, res, 404, {
+    ok: false,
+    error: 'not_found',
+    hint: 'Use /api/health or /api/readiness',
+  });
+});
+
+server.on('clientError', (err, socket) => {
+  logError('client_error', { message: err.message });
+  if (!socket.destroyed) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
 });
 
 server.listen(PORT, HOST, () => {

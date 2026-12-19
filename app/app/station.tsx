@@ -2,7 +2,7 @@ import { Redirect, Stack } from 'expo-router';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Link } from 'expo-router';
 import { useAuth } from '../../src/lib/auth/AuthProvider';
-import { MarketingArtifactWeb } from '../../src/components/marketing/MarketingArtifactWeb';
+import { TradingStationFrame } from '../../src/components/marketing/TradingStationFrame';
 import { colors } from '../../src/theme/colors';
 
 /** TIKCAST-style command center + TradFlow Floater — web station build. */
@@ -24,17 +24,14 @@ export default function TradingStationScreen() {
             </Pressable>
           </Link>
           <Text style={styles.title}>COMMAND CENTER • LIVE TEST</Text>
-          <Link href="/app" asChild>
+          <Link href="/dashboard-preview" asChild>
             <Pressable>
               <Text style={styles.link}>Dashboard</Text>
             </Pressable>
           </Link>
         </View>
       ) : null}
-      <MarketingArtifactWeb
-        src="/artifacts/tradeflow-trading-station/index.html"
-        title="TradeFlow Trading Station"
-      />
+      <TradingStationFrame />
     </View>
   );
 }

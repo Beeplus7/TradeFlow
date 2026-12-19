@@ -14,6 +14,15 @@ const INITIAL:BotRec[]=[
 ];
 const fmt=(s:number)=>`${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor(s%3600/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
 function storeKey(collection:string){return `tradeflow_station_${collection}`;}
+let memberToken:string|null=null;
+const apiOrigin=typeof window!=='undefined'?window.location.origin:'';
+async function deskFetch(path:string,init?:RequestInit){
+ if(!memberToken) return null;
+ const r=await fetch(`${apiOrigin}${path}`,{...init,headers:{'Content-Type':'application/json',Authorization:`Bearer ${memberToken}`,...(init?.headers||{})}});
+ const j=await r.json();
+ if(!r.ok) throw new Error(j.error||'request_failed');
+ return j;
+}
 async function api(action:string,args:any){
  if(typeof localStorage==='undefined') return {records:[] as {id:string;value:any}[]};
  if(action==='records.list'){
@@ -54,13 +63,62 @@ export default function App(){
  const [used,setUsed]=useState(4.20); const [feed,setFeed]=useState<string[]>(['09:41 — Guardian checked drawdown 4.2% • Protected','09:38 — Eyes Boat scanned 100 wallets','09:31 — Execution Bot passed Gate 5']);
  const [view,setView]=useState('Station'); const [notice,setNotice]=useState(''); const [loading,setLoading]=useState(true);
  const [showAll,setShowAll]=useState(false);
+ const [apiLinked,setApiLinked]=useState(false);
 
- useEffect(()=>{ (async()=>{ try{ const r:any=await api('records.list',{collection:'tradeflow_profile'}); const p=r.records?.[0]; if(p){setName(p.value.name||name);setDraftName(p.value.name||name);setProfileId(p.id);} const b:any=await api('records.list',{collection:'tradeflow_bots'}); if(b.records?.length){ const map:Record<string,string>={}; const byName:Record<string,number>={}; b.records.forEach((x:any)=>{map[x.value.key]=x.id;byName[x.value.key]=x.value.fired}); setBotIds(map); setBots(prev=>prev.map(v=>byName[v.id]!=null?{...v,fired:byName[v.id]}:v)); } const a:any=await api('records.list',{collection:'tradeflow_activity',limit:20}); if(a.records?.length) setFeed(a.records.map((x:any)=>x.value.text).reverse()); }catch{} setLoading(false); })(); },[]);
+ useEffect(()=>{
+  window.parent?.postMessage({type:'tradeflow_station_ready'},'*');
+  const onMsg=(ev:MessageEvent)=>{ if(ev.data?.type==='tradflow_member_auth'&&ev.data.token){ memberToken=String(ev.data.token); setApiLinked(true); } };
+  window.addEventListener('message',onMsg);
+  return()=>window.removeEventListener('message',onMsg);
+ },[]);
+
+ const applyDesk=async()=>{
+  try{
+   const prof:any=await deskFetch('/api/member/profile');
+   const dn=prof?.profile?.display_name;
+   if(dn){ setName(dn); setDraftName(dn); }
+   const st:any=await deskFetch('/api/bots/status');
+   if(st?.station){ setLive(Boolean(st.station.live)); setKilled(Boolean(st.station.killed)); }
+   if(st?.bots?.length){
+    setBots(prev=>prev.map(b=>{
+     const row=st.bots.find((x:any)=>x.id===b.id||x.bot_key===b.id);
+     if(!row) return b;
+     const status=(row.status||'ready').toUpperCase();
+     const mapped=status==='ARMED'?'ARMED':status==='LIVE'?'LIVE':status==='PAUSED'?'PAUSED':'READY';
+     return {...b,fired:row.fired_count??b.fired,status:mapped as BotRec['status'],last:row.last_action||b.last};
+    }));
+   }
+  }catch{/* local fallback */}
+ };
+
+ useEffect(()=>{ if(apiLinked) void applyDesk(); },[apiLinked]);
+
+ useEffect(()=>{ (async()=>{ if(apiLinked){ setLoading(false); return; } try{ const r:any=await api('records.list',{collection:'tradeflow_profile'}); const p=r.records?.[0]; if(p){setName(p.value.name||name);setDraftName(p.value.name||name);setProfileId(p.id);} const b:any=await api('records.list',{collection:'tradeflow_bots'}); if(b.records?.length){ const map:Record<string,string>={}; const byName:Record<string,number>={}; b.records.forEach((x:any)=>{map[x.value.key]=x.id;byName[x.value.key]=x.value.fired}); setBotIds(map); setBots(prev=>prev.map(v=>byName[v.id]!=null?{...v,fired:byName[v.id]}:v)); } const a:any=await api('records.list',{collection:'tradeflow_activity',limit:20}); if(a.records?.length) setFeed(a.records.map((x:any)=>x.value.text).reverse()); }catch{} setLoading(false); })(); },[]);
  useEffect(()=>{ if(!live||killed) return; const t=setInterval(()=>setSeconds(s=>s+1),1000); return()=>clearInterval(t); },[live,killed]);
  useEffect(()=>{ if(paused) return; const t=setInterval(()=>{ setBtc(v=>Math.max(90000, v+(Math.random()-.48)*180)); setEth(v=>Math.max(2800, v+(Math.random()-.48)*18)); setSol(v=>Math.max(170, v+(Math.random()-.48)*2.4)); },2000); return()=>clearInterval(t); },[paused]);
- const goLive=()=>{setLive(true);setKilled(false);setNotice('LIVE — Execution started. Bots armed.');setBots(b=>b.map(x=>x.status==='PAUSED'?{...x,status:'READY'}:x));};
- const kill=()=>{setKilled(true);setLive(false);setPlaying('');setNotice('ALL BOTS STOPPED — Guardian protected £10 vault. Tap-out complete.');setBots(b=>b.map(x=>({...x,status:'PAUSED' as const})));};
- const fireBot=async(bot:BotRec)=>{ if(killed){setNotice('Guardian block — restart with GO LIVE to fire a bot.');return;} setBots(prev=>prev.map(x=>x.id===bot.id?{...x,fired:x.fired+1,last:`Fired ${new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} • ${bot.name} active`}:x)); setPlaying(bot.name); const text=`${new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} — ${bot.name} FIRED • ${bot.desc}`; setFeed(f=>[text,...f].slice(0,12)); setNotice(`${bot.name} fired — action logged.`); try{ await api('records.create',{collection:'tradeflow_activity',value:{text,at:new Date().toISOString()}}); const existing=botIds[bot.id]; if(existing) await api('records.replace',{collection:'tradeflow_bots',id:existing,value:{key:bot.id,fired:bot.fired+1}}); else { const created:any=await api('records.create',{collection:'tradeflow_bots',value:{key:bot.id,fired:bot.fired+1}}); setBotIds(m=>({...m,[bot.id]:created.id})); } }catch{} };
+ const goLive=async()=>{
+  try{ if(apiLinked) await deskFetch('/api/station/go-live',{method:'POST',body:'{}'}); }catch(e:any){ setNotice(e?.message||'GO LIVE failed'); return; }
+  setLive(true);setKilled(false);setNotice('LIVE — Execution started. Bots armed (paper).');setBots(b=>b.map(x=>x.status==='PAUSED'?{...x,status:'READY'}:x));
+ };
+ const kill=async()=>{
+  try{ if(apiLinked) await deskFetch('/api/station/kill-switch',{method:'POST',body:'{}'}); }catch{/* still local kill */ }
+  setKilled(true);setLive(false);setPlaying('');setNotice('ALL BOTS STOPPED — Guardian ARMED · £10 safety vault protected.');setBots(b=>b.map(x=>x.id==='guardian'?{...x,status:'ARMED' as const}:{...x,status:'PAUSED' as const}));
+ };
+ const fireBot=async(bot:BotRec)=>{
+  if(killed){setNotice('Guardian block — GO LIVE to fire bots.');return;}
+  try{
+   if(apiLinked){
+    const res:any=await deskFetch(`/api/bots/${bot.id}/fire`,{method:'POST',body:'{}'});
+    if(res?.bot?.fired_count!=null){
+     setBots(prev=>prev.map(x=>x.id===bot.id?{...x,fired:res.bot.fired_count,last:res.bot.last_action||x.last}:x));
+    }
+   } else {
+    setBots(prev=>prev.map(x=>x.id===bot.id?{...x,fired:x.fired+1,last:`Fired ${new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} • ${bot.name} active`}:x));
+   }
+  }catch(e:any){ setNotice(e?.message||'Fire failed'); return; }
+  setPlaying(bot.name); const text=`${new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} — ${bot.name} FIRED • ${bot.desc}`; setFeed(f=>[text,...f].slice(0,12)); setNotice(`${bot.name} fired — logged (paper).`);
+  if(!apiLinked) try{ await api('records.create',{collection:'tradeflow_activity',value:{text,at:new Date().toISOString()}});}catch{}
+ };
  useEffect(()=>{ const h=(e:KeyboardEvent)=>{ if((e.target as HTMLElement)?.tagName==='INPUT') return; const map:Record<string,number>={'1':0,'2':1,'3':2,'4':3,'5':4,'6':5,'7':6,'8':7,'9':0,'q':0,'w':1,'e':2}; const k=e.key.toLowerCase(); if(map[k]!=null && bots[map[k]]) fireBot(bots[map[k]]); }; window.addEventListener('keydown',h); return()=>window.removeEventListener('keydown',h); },[bots,killed,botIds]);
  const saveName=async()=>{ const clean=draftName.trim()||'TradeFlow Trader'; setName(clean); try{ if(profileId) await api('records.replace',{collection:'tradeflow_profile',id:profileId,value:{name:clean}}); else { const c:any=await api('records.create',{collection:'tradeflow_profile',value:{name:clean}}); setProfileId(c.id);} setSaveMsg('Name saved.'); }catch{ setSaveMsg('Name updated locally — records unavailable.'); } };
  const startDrag=(e:React.MouseEvent)=>{ if(docked) return; setDragging(true); dragRef.current={x:e.clientX,y:e.clientY,px:pos.x,py:pos.y}; };
