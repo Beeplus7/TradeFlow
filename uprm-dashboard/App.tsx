@@ -1,13 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import {
-  ChevronDown,
-  ChevronRight,
-  HeartPulse,
-  LayoutGrid,
-  Shield,
-  Sparkles,
-  Zap,
-} from 'lucide-react';
+import { HeartPulse, LayoutGrid, Shield, Sparkles, Zap } from 'lucide-react';
+import { ProductionSpine } from './ProductionSpine';
 
 type Module = {
   href: string;
@@ -36,45 +29,6 @@ const FLOW_DAYS = [
   { key: 'thu', label: 'THU', title: 'Execute' },
   { key: 'fri', label: 'FRI', title: 'Legacy split' },
 ];
-
-const SCHEMA_SQL = `-- TradFlow member desk (VPS API — tradeflow_member_store)
--- profiles + onboarding flags (JSON file or future DB)
-
-CREATE TABLE IF NOT EXISTS tradeflow_members (
-  email TEXT PRIMARY KEY,
-  password_hash TEXT NOT NULL,
-  display_name TEXT,
-  risk_profile TEXT CHECK (risk_profile IN ('conservative','balanced','aggressive')),
-  risk_pct SMALLINT CHECK (risk_pct IN (8, 15, 25)),
-  experience_level TEXT,
-  exchange_mode TEXT,
-  onboarding_complete BOOLEAN DEFAULT FALSE,
-  created_at TIMESTAMPTZ DEFAULT NOW(),
-  updated_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- UPRM spine: journey memory, not session amnesia
-CREATE TABLE IF NOT EXISTS tradeflow_timeline (
-  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  member_email TEXT REFERENCES tradeflow_members(email),
-  event_key TEXT NOT NULL,
-  payload JSONB DEFAULT '{}',
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
-CREATE INDEX IF NOT EXISTS idx_timeline_member ON tradeflow_timeline(member_email, created_at DESC);
-
--- Mon→Fri FlowChain (Heart must-complete)
-CREATE TABLE IF NOT EXISTS tradeflow_journey_week (
-  member_email TEXT PRIMARY KEY REFERENCES tradeflow_members(email),
-  go_score SMALLINT,
-  mon_done BOOLEAN DEFAULT FALSE,
-  tue_done BOOLEAN DEFAULT FALSE,
-  wed_done BOOLEAN DEFAULT FALSE,
-  thu_done BOOLEAN DEFAULT FALSE,
-  fri_done BOOLEAN DEFAULT FALSE,
-  week_start DATE
-);`;
 
 function welcomeName(email: string, display?: string | null) {
   if (display?.trim()) return display.trim().split(/\s+/)[0];
@@ -121,8 +75,10 @@ export default function App() {
   const [email, setEmail] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState(false);
-  const [schemaOpen, setSchemaOpen] = useState(false);
   const [chainDone] = useState(3);
+  const [botsOk, setBotsOk] = useState(false);
+  const [paperMode, setPaperMode] = useState(true);
+  const [stationLive, setStationLive] = useState(false);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
 
@@ -152,6 +108,16 @@ export default function App() {
       if (prof?.profile) {
         setDisplayName(prof.profile.display_name ?? null);
         setOnboarding(Boolean(prof.profile.onboarding_complete));
+      }
+      const bots = await apiGet<{
+        ok: boolean;
+        paper_mode?: boolean;
+        station?: { live?: boolean };
+      }>(`${origin}/api/bots/status`, token);
+      if (bots?.ok) {
+        setBotsOk(true);
+        setPaperMode(Boolean(bots.paper_mode ?? true));
+        setStationLive(Boolean(bots.station?.live));
       }
     })();
   }, [token, origin]);
@@ -390,39 +356,16 @@ export default function App() {
           </div>
         </section>
 
-        <section className="rounded-2xl border border-[#1E376B] bg-[#060F1E]">
-          <button
-            type="button"
-            onClick={() => setSchemaOpen((o) => !o)}
-            className="flex w-full items-center justify-between px-5 py-4 text-left"
-          >
-            <div>
-              <p className="text-[11px] font-black tracking-[0.18em] text-[#D4AF37]">
-                DATA SCHEMA · TRADEFLOW UPRM ONLY
-              </p>
-              <p className="mt-1 text-[12px] font-bold text-[#6B7BA0]">
-                Members, timeline memory, and FlowChain week — no marketing / plug-and-play noise
-              </p>
-            </div>
-            {schemaOpen ? (
-              <ChevronDown className="text-[#D4AF37]" />
-            ) : (
-              <ChevronRight className="text-[#6B7BA0]" />
-            )}
-          </button>
-          {schemaOpen ? (
-            <div className="border-t border-[#1E376B] px-5 pb-5 pt-4">
-              <pre className="mono max-h-[420px] overflow-auto rounded-xl border border-[#1E376B] bg-[#0A1931] p-4 text-[11px] leading-relaxed text-[#9EB0D0]">
-                {SCHEMA_SQL}
-              </pre>
-              <p className="mt-3 text-[11px] font-bold text-[#6B7BA0]">
-                Production today: VPS{' '}
-                <code className="text-[#D4AF37]">memberStore.mjs</code> JSON desk mirrors these
-                tables until Supabase is linked.
-              </p>
-            </div>
-          ) : null}
-        </section>
+        <ProductionSpine
+          name={name}
+          chainDone={chainDone}
+          onboarding={onboarding}
+          sessionOk={Boolean(token && email)}
+          botsOk={botsOk}
+          paperMode={paperMode}
+          stationLive={stationLive}
+          onNav={navigate}
+        />
 
         <footer className="rounded-xl border border-[#1E376B] p-4 text-center text-[11px] font-bold text-[#6B7BA0]">
           Navy is the vault · Gold is the key · TradeFlow UPRM Home · Oldham England
