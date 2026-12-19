@@ -38,7 +38,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   extra: {
     supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? '',
-    supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ?? '',
+    supabaseAnonKey:
+      process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ??
+      process.env.SUPABASE_PUBLISHABLE_KEY ??
+      '',
     googleWebClientId: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID ?? '',
     googleIosClientId: process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID ?? '',
     googleAndroidClientId: process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID ?? '',
@@ -47,7 +50,9 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     githubRepo: process.env.GITHUB_REPO ?? '',
     // Presence flags only — never expose tokens/secrets to the client bundle
     credentials: {
-      supabase: has('EXPO_PUBLIC_SUPABASE_URL') && has('EXPO_PUBLIC_SUPABASE_ANON_KEY'),
+      supabase:
+        has('EXPO_PUBLIC_SUPABASE_URL') &&
+        (has('EXPO_PUBLIC_SUPABASE_ANON_KEY') || has('SUPABASE_PUBLISHABLE_KEY')),
       googleAuth: has('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID'),
       github: has('GITHUB_OWNER') && has('GITHUB_REPO'),
       vps: has('VPS_HOST') && has('VPS_USER') && has('EXPO_PUBLIC_API_BASE_URL'),

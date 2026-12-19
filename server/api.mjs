@@ -8,6 +8,7 @@ import {
   verifyCaptainPassword,
   verifyCaptainToken,
 } from './captainAuth.mjs';
+import { syncBotFire, syncStation } from './botSupabase.mjs';
 import {
   fireBot,
   getBotsStatus,
@@ -23,16 +24,18 @@ import {
   rateLimitFire,
 } from './httpSecurity.mjs';
 import {
+  bootstrapMembers,
   getMemberProfile,
+  linkMemberSupabase,
   loginMember,
   publicProfile,
   registerMember,
   saveMemberOnboarding,
-  upsertMemberFromEnv,
   verifyMemberToken,
 } from './memberStore.mjs';
+import { supabaseConfigured } from './supabaseAdmin.mjs';
 
-upsertMemberFromEnv();
+await bootstrapMembers();
 
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 4100);
@@ -40,13 +43,13 @@ const PORT = Number(process.env.PORT || 4100);
 const readiness = {
   service: 'tradeflow-api',
   version: '1.1.0',
-  mode: 'member_desk+bots_json',
+  mode: 'member_desk+bots_json+supabase',
   redis: process.env.REDIS_URL ? 'configured' : null,
   prefix: process.env.REDIS_PREFIX || 'tradeflow:',
   captain: captainAuthConfigured(),
   member_auth: true,
   bots_persistence: 'json_vps',
-  supabase_linked: false,
+  supabase_linked: supabaseConfigured(),
   surfaces: {
     marketing: true,
     os: true,
@@ -175,6 +178,7 @@ const server = http.createServer(async (req, res) => {
         return json(req, res, 401, { ok: false, error: result.error });
       }
       const email = body.email.trim().toLowerCase();
+      await linkMemberSupabase(email, body.password ?? '');
       logInfo('member_login', { email });
       return json(req, res, 200, { ok: true, token: result.token, email });
     } catch {
@@ -193,6 +197,7 @@ const server = http.createServer(async (req, res) => {
         return json(req, res, 400, { ok: false, error: result.error });
       }
       const email = body.email.trim().toLowerCase();
+      await linkMemberSupabase(email, body.password ?? '');
       return json(req, res, 200, { ok: true, token: result.token, email });
     } catch {
       return json(req, res, 400, { ok: false, error: 'invalid_json' });
@@ -237,7 +242,7 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const body = await readJsonBody(req);
-      const result = saveMemberOnboarding(memberEmail, body);
+      const result = await saveMemberOnboarding(memberEmail, body);
       if (!result.ok) {
         return json(req, res, 400, { ok: false, error: result.error });
       }
@@ -282,6 +287,7 @@ const server = http.createServer(async (req, res) => {
     if (!result.ok) {
       return json(req, res, result.code || 400, result);
     }
+    await syncBotFire(memberEmail, botId, result.bot, result.event);
     logInfo('bot_fire', { email: memberEmail, botId });
     return json(req, res, 200, result);
   }
@@ -310,6 +316,7 @@ const server = http.createServer(async (req, res) => {
     if (!result.ok) {
       return json(req, res, result.code || 409, result);
     }
+    await syncStation(memberEmail, result.station, 'go_live');
     logInfo('station_go_live', { email: memberEmail });
     return json(req, res, 200, result);
   }
@@ -322,6 +329,7 @@ const server = http.createServer(async (req, res) => {
       return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
     }
     const result = killSwitch(memberEmail);
+    await syncStation(memberEmail, result.station, 'kill_switch');
     logInfo('station_kill_switch', { email: memberEmail });
     return json(req, res, 200, result);
   }

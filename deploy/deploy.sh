@@ -57,7 +57,7 @@ rsync -az --delete \
 echo "==> Upload production env (public + server keys needed at runtime)"
 # Build a production env without local-only noise
 TMP_ENV="$(mktemp)"
-grep -E '^(EXPO_PUBLIC_|SUPABASE_|GOOGLE_|STRIPE_|REDIS_|TRADEFLOW_|NODE_ENV=)' .env > "$TMP_ENV" || true
+grep -E '^(EXPO_PUBLIC_|SUPABASE_|GOOGLE_|STRIPE_|REDIS_|TRADEFLOW_|NODE_ENV=)' .env | grep -v '^SUPABASE_DB_PASSWORD=' > "$TMP_ENV" || true
 echo "NODE_ENV=production" >> "$TMP_ENV"
 "${SSH_BASE[@]}" "${VPS_USER}@${VPS_HOST}" "cat > '$VPS_DEPLOY_PATH/.env.production'" < "$TMP_ENV"
 rm -f "$TMP_ENV"

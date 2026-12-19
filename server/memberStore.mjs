@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureAuthUser, upsertProfileForUser } from './supabaseAdmin.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = process.env.TRADEFLOW_DATA_DIR || path.join(__dirname, '..', 'data');
 const STORE_PATH = path.join(DATA_DIR, 'members.json');
@@ -91,6 +92,7 @@ export function registerMember(email, password, displayName) {
     displayName: displayName || normalized.split('@')[0],
     onboardingComplete: false,
     createdAt: new Date().toISOString(),
+    supabaseUserId: null,
   };
   writeStore(store);
   return { ok: true, token: issueMemberToken(normalized) };
@@ -123,8 +125,43 @@ export function upsertMemberFromEnv() {
     displayName: process.env.TRADEFLOW_MEMBER_NAME || email.split('@')[0],
     onboardingComplete: false,
     createdAt: store.users[email]?.createdAt || new Date().toISOString(),
+    supabaseUserId: store.users[email]?.supabaseUserId ?? null,
   };
   writeStore(store);
+}
+
+export async function bootstrapMembers() {
+  upsertMemberFromEnv();
+  const email = process.env.TRADEFLOW_MEMBER_EMAIL?.trim().toLowerCase();
+  const password = process.env.TRADEFLOW_MEMBER_PASSWORD;
+  if (email && password) {
+    await linkMemberSupabase(email, password);
+  }
+}
+
+export function getMemberSupabaseUserId(email) {
+  const user = getMemberProfile(email);
+  return user?.supabaseUserId ?? null;
+}
+
+export async function linkMemberSupabase(email, password) {
+  const normalized = email.trim().toLowerCase();
+  const user = getMemberProfile(normalized);
+  if (!user) return { ok: false, error: 'not_found' };
+  if (user.supabaseUserId) return { ok: true, userId: user.supabaseUserId };
+
+  const result = await ensureAuthUser(normalized, password, {
+    display_name: user.displayName,
+    onboarding_complete: Boolean(user.onboardingComplete),
+    risk_profile: user.riskProfile ?? null,
+    risk_pct: user.riskPct ?? null,
+  });
+  if (!result.ok || !result.userId) return result;
+
+  const store = readStore();
+  store.users[normalized].supabaseUserId = result.userId;
+  writeStore(store);
+  return result;
 }
 
 export function getMemberProfile(email) {
@@ -132,7 +169,7 @@ export function getMemberProfile(email) {
   return store.users[email.toLowerCase()] || null;
 }
 
-export function saveMemberOnboarding(email, input) {
+export async function saveMemberOnboarding(email, input) {
   const normalized = email.toLowerCase();
   const store = readStore();
   const user = store.users[normalized];
@@ -146,6 +183,14 @@ export function saveMemberOnboarding(email, input) {
   user.updatedAt = new Date().toISOString();
   store.users[normalized] = user;
   writeStore(store);
+  if (user.supabaseUserId) {
+    await upsertProfileForUser(user.supabaseUserId, {
+      display_name: user.displayName,
+      risk_profile: user.riskProfile,
+      risk_pct: user.riskPct,
+      onboarding_complete: true,
+    });
+  }
   return { ok: true, profile: publicProfile(user) };
 }
 

@@ -44,10 +44,9 @@ const readPublic = (key: string, fromExtra: string | undefined): string => {
 
 export const env = {
   supabaseUrl: readPublic('EXPO_PUBLIC_SUPABASE_URL', extra.supabaseUrl),
-  supabaseAnonKey: readPublic(
-    'EXPO_PUBLIC_SUPABASE_ANON_KEY',
-    extra.supabaseAnonKey,
-  ),
+  supabaseAnonKey:
+    readPublic('EXPO_PUBLIC_SUPABASE_ANON_KEY', extra.supabaseAnonKey) ||
+    readPublic('SUPABASE_PUBLISHABLE_KEY', undefined),
   googleWebClientId: readPublic(
     'EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID',
     extra.googleWebClientId,

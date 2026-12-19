@@ -46,7 +46,7 @@
     "deploy:vps": "bash deploy/deploy.sh",
     "typecheck": "tsc --noEmit",
     "db:push": "supabase db push",
-    "db:link": "supabase link --project-ref dvjawpbnjyjnjzktyrwp"
+    "db:link": "supabase link --project-ref wexjbubhgeldxmnkqvrb"
   },
   "private": true
 }
