@@ -20,6 +20,7 @@ function gateClass(s: Gate['status']) {
 export function ProductionSpine(props: {
   name: string;
   chainDone: number;
+  journeyDays?: { day: string; status: string }[];
   onboarding: boolean;
   sessionOk: boolean;
   botsOk: boolean;
@@ -49,10 +50,16 @@ export function ProductionSpine(props: {
     { label: 'Supabase spine · RLS migrations', status: 'WAIT' },
   ];
 
+  const st = (key: string) => {
+    const row = props.journeyDays?.find((d) => d.day === key);
+    if (row?.status === 'complete') return 'done';
+    if (row?.status === 'current') return 'open';
+    return 'lock';
+  };
   const journeyRows = [
-    { day: 'Mon', task: 'Assessment GO · ≥68% regime', state: props.chainDone > 0 ? 'done' : 'open' },
-    { day: 'Tue', task: 'EliteFlow · Commonwealth desk', state: props.chainDone > 1 ? 'done' : props.chainDone === 1 ? 'open' : 'lock' },
-    { day: 'Wed', task: 'Simulator · £5 fake discipline', state: props.chainDone > 2 ? 'done' : props.chainDone === 2 ? 'open' : 'lock' },
+    { day: 'Mon', task: 'Assessment GO · ≥68% regime', state: st('mon') },
+    { day: 'Tue', task: 'EliteFlow · Commonwealth desk', state: st('tue') },
+    { day: 'Wed', task: 'Simulator · £5 PAPER discipline', state: st('wed') },
   ];
 
   return (

@@ -1,6 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { HeartPulse, LayoutGrid, Shield, Sparkles, Zap } from 'lucide-react';
 import { ProductionSpine } from './ProductionSpine';
+import {
+  fireBotApi,
+  killSwitchApi,
+  useUpRmDesk,
+} from './useUpRmDesk';
 
 type Module = {
   href: string;
@@ -36,13 +41,25 @@ function welcomeName(email: string, display?: string | null) {
   return local.charAt(0).toUpperCase() + local.slice(1);
 }
 
-function initials(name: string) {
+function initials(name: string, fromProfile?: string | null) {
+  if (fromProfile?.trim()) return fromProfile.trim().slice(0, 2).toUpperCase();
   return name
     .split(/\s+/)
     .map((p) => p[0])
     .join('')
     .slice(0, 2)
     .toUpperCase();
+}
+
+function dayUiStatus(
+  days: { day: string; status: string }[] | undefined,
+  key: string,
+): 'done' | 'open' | 'lock' {
+  const row = days?.find((d) => d.day === key);
+  if (!row) return 'lock';
+  if (row.status === 'complete') return 'done';
+  if (row.status === 'current') return 'open';
+  return 'lock';
 }
 
 function companionLine(onboarding: boolean) {
@@ -75,12 +92,13 @@ export default function App() {
   const [email, setEmail] = useState<string | null>(null);
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [onboarding, setOnboarding] = useState(false);
-  const [chainDone] = useState(3);
   const [botsOk, setBotsOk] = useState(false);
   const [paperMode, setPaperMode] = useState(true);
   const [stationLive, setStationLive] = useState(false);
+  const [fireBusy, setFireBusy] = useState<string | null>(null);
 
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const { desk, loading: deskLoading, error: deskError, retry } = useUpRmDesk(token, origin);
 
   useEffect(() => {
     const onMsg = (ev: MessageEvent) => {
@@ -109,6 +127,10 @@ export default function App() {
         setDisplayName(prof.profile.display_name ?? null);
         setOnboarding(Boolean(prof.profile.onboarding_complete));
       }
+      if (desk?.profile) {
+        setDisplayName(desk.profile.display_name ?? displayName);
+        setOnboarding(Boolean(desk.profile.onboarding_complete));
+      }
       const bots = await apiGet<{
         ok: boolean;
         paper_mode?: boolean;
@@ -120,9 +142,15 @@ export default function App() {
         setStationLive(Boolean(bots.station?.live));
       }
     })();
-  }, [token, origin]);
+  }, [token, origin, desk?.profile]);
 
-  const name = welcomeName(email ?? 'trader@tradflow.online', displayName);
+  const chainDone = desk?.journey?.chainDone ?? 0;
+  const journeyDays = desk?.journey?.days;
+  const name = welcomeName(
+    email ?? 'trader@tradflow.online',
+    desk?.profile?.display_name ?? displayName,
+  );
+  const avatarLetters = initials(name, desk?.profile?.avatar_initials);
   const modules: Module[] = useMemo(() => {
     return CORE_MODULES.map((m) => {
       let status: Module['status'] = 'READY';
@@ -134,22 +162,61 @@ export default function App() {
     });
   }, [onboarding]);
 
-  const notifications = [
-    onboarding
-      ? 'Onboarding complete — Assessment unlocks the Mon–Fri Heart'
-      : 'Finish onboarding to unlock Assessment GO',
-    'UPRM remembers journey not session — timeline feeds nudges',
-    chainDone >= 3 ? 'Wed Simulator £5 fake — discipline proof path' : 'FlowChain must-complete guardrails active',
-    'Guardian 8/15/25 · £10 safety vault on tap-out',
-    '£7/day live cap · Gate 5 before Execute buys',
+  const notifications =
+    desk?.timeline?.length
+      ? desk.timeline.slice(0, 5).map((t) => t.message || t.event_type)
+      : desk?.welcome?.map((w) => w.message).filter(Boolean) ?? [
+          onboarding
+            ? 'Onboarding complete — Assessment unlocks the Mon–Fri Heart'
+            : 'Finish onboarding to unlock Assessment GO',
+        ];
+
+  const capUsed = Number(desk?.finance?.cap?.cap_used_gbp ?? 0);
+  const capMax = Number(desk?.finance?.dish?.daily_cap_gbp ?? 7);
+  const assess = desk?.assessment;
+  const health = [
+    {
+      label: 'FlowChain',
+      value: `${chainDone}/5`,
+      sub: 'Must-complete',
+      pct: (chainDone / 5) * 100,
+    },
+    {
+      label: 'Assessment GO',
+      value: assess ? `${assess.score_pct}%` : '—',
+      sub: assess
+        ? assess.decision === 'go'
+          ? 'GO from DB'
+          : `NO-GO · need ${assess.threshold_pct}%`
+        : 'Run ≥68%',
+      pct: assess ? Number(assess.score_pct) : 0,
+    },
+    {
+      label: '£7 day cap',
+      value: `£${capUsed.toFixed(2)}/£${capMax.toFixed(0)}`,
+      sub: capUsed >= capMax ? 'LOCKED' : 'Room left · PAPER',
+      pct: Math.min(100, Math.round((capUsed / capMax) * 100)),
+    },
+    {
+      label: 'Guardian',
+      value: desk?.guardian?.settings?.armed ? 'OK' : 'HOLD',
+      sub: `${desk?.guardian?.settings?.threshold_pct ?? 15}% · £${desk?.guardian?.settings?.safety_vault_gbp ?? 10} vault`,
+      pct: desk?.guardian?.settings?.armed ? 35 : 90,
+    },
   ];
 
-  const health = [
-    { label: 'FlowChain', value: `${chainDone}/5`, sub: 'Must-complete', pct: (chainDone / 5) * 100 },
-    { label: 'Assessment GO', value: '—', sub: 'Run ≥68%', pct: 0 },
-    { label: '£7 day cap', value: '£4/£7', sub: 'Room left', pct: 57 },
-    { label: 'Guardian', value: 'OK', sub: 'Protected', pct: 35 },
-  ];
+  const dish = desk?.finance?.dish;
+  const dishLines = dish
+    ? [
+        `£${Number(dish.total_gbp).toFixed(0)} dish total from DB`,
+        `£${Number(dish.simulator_gbp).toFixed(0)} SIMULATOR · discipline`,
+        `£${Number(dish.live_gbp).toFixed(0)} live · £${Number(dish.daily_cap_gbp).toFixed(0)}/day cap`,
+        `£${Number(dish.safety_gbp).toFixed(0)} safety · Guardian vault`,
+        `£${capUsed.toFixed(2)} of £${capMax.toFixed(0)} cap used today`,
+      ]
+    : ['Finance dish loads from Supabase finance_dishes'];
+
+  const legacy = desk?.legacy;
 
   const navigate = (href: string) => {
     window.top!.location.href = href;
@@ -193,6 +260,22 @@ export default function App() {
       </header>
 
       <main className="mx-auto max-w-[1440px] space-y-8 px-4 py-8 md:px-8">
+        {deskLoading && token ? (
+          <p className="text-center text-sm font-bold text-[#6B7BA0]">Loading desk from Supabase…</p>
+        ) : null}
+        {deskError ? (
+          <div className="rounded-xl border border-[#EF4444]/40 bg-[#1a0a0a] p-4 text-center">
+            <p className="text-sm font-bold text-[#EF4444]">Desk error: {deskError}</p>
+            <button
+              type="button"
+              onClick={() => retry()}
+              className="mt-2 text-[12px] font-black text-[#D4AF37]"
+            >
+              Retry
+            </button>
+          </div>
+        ) : null}
+
         <section className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex-1">
             <p className="mono text-[11px] font-semibold tracking-[0.2em] text-[#D4AF37]">
@@ -214,7 +297,7 @@ export default function App() {
           </div>
           <div className="flex items-center gap-3 rounded-2xl border border-[#D4AF37]/30 bg-[#0E1D3D] px-4 py-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#D4AF37] text-sm font-black text-[#0A1931]">
-              {initials(name)}
+              {avatarLetters}
             </div>
             <div>
               <p className="text-[11px] font-black tracking-widest text-[#D4AF37]">UPRM AVATAR</p>
@@ -317,18 +400,13 @@ export default function App() {
             <p className="text-[11px] font-black tracking-widest text-[#D4AF37]">
               FLOWCHAIN · MON–FRI THE HEART
             </p>
-            <FlowDaysGrid chainDone={chainDone} onSelect={navigate} />
+            <FlowDaysGrid days={journeyDays} onSelect={navigate} />
           </div>
           <div className="space-y-4">
             <DeskCard
               kicker="£50 DISH"
               icon={<Sparkles size={18} className="text-[#D4AF37]" />}
-              lines={[
-                '£5 Fake · Simulator discipline',
-                '£35 Live · £7/day Mon–Fri',
-                '£10 Safety · Guardian vault',
-                '£4.20 of £7 — £2.80 left today',
-              ]}
+              lines={dishLines}
               action={{ label: 'Open Finance →', href: '/app/finance' }}
               onNav={navigate}
             />
@@ -347,8 +425,10 @@ export default function App() {
               kicker="GUARDIAN · LEGACY"
               icon={<Shield size={18} className="text-[#22C55E]" />}
               lines={[
-                '8/15/25 tap-out shield · drawdown rails',
-                'Fri 11pm legacySplit · 40/30/20/10',
+                `Threshold ${desk?.guardian?.settings?.threshold_pct ?? 15}% · armed ${desk?.guardian?.settings?.armed ? 'yes' : 'no'}`,
+                legacy
+                  ? `Legacy split DB · vault unlock ${new Date(legacy.vault_unlock_at).toLocaleDateString()}`
+                  : 'Legacy splits from DB · 40/30/20/10',
               ]}
               action={{ label: 'Open Guardian →', href: '/app/guardian' }}
               onNav={navigate}
@@ -356,9 +436,62 @@ export default function App() {
           </div>
         </section>
 
+        <section className="rounded-2xl border border-[#1E376B] bg-[#0A1830] p-5">
+          <p className="text-[11px] font-black tracking-widest text-[#D4AF37]">
+            BOT MONITOR · v_bot_monitor + bot_events · PAPER
+          </p>
+          {!desk?.bots?.length ? (
+            <p className="mt-3 text-sm font-bold text-[#6B7BA0]">No bots in DB for this member.</p>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {desk.bots.map((b) => (
+                <li
+                  key={b.slug}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#1E376B] px-3 py-2"
+                >
+                  <span className="text-sm font-bold">
+                    {b.name} · {b.status} · fired {b.fired_count}
+                  </span>
+                  {token && b.slug === 'eyes-boat' ? (
+                    <button
+                      type="button"
+                      disabled={fireBusy === b.slug}
+                      onClick={async () => {
+                        setFireBusy(b.slug);
+                        try {
+                          await fireBotApi(origin, token, 'eyes');
+                          await retry();
+                        } finally {
+                          setFireBusy(null);
+                        }
+                      }}
+                      className="text-[11px] font-black text-[#D4AF37]"
+                    >
+                      {fireBusy === b.slug ? 'Firing…' : 'Fire (API)'}
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {token ? (
+            <button
+              type="button"
+              onClick={async () => {
+                await killSwitchApi(origin, token);
+                await retry();
+              }}
+              className="mt-4 text-[12px] font-black text-[#EF4444]"
+            >
+              Kill-switch (API) · Guardian stays armed
+            </button>
+          ) : null}
+        </section>
+
         <ProductionSpine
           name={name}
           chainDone={chainDone}
+          journeyDays={journeyDays}
           onboarding={onboarding}
           sessionOk={Boolean(token && email)}
           botsOk={botsOk}
@@ -405,10 +538,10 @@ function DeskCard(props: {
 }
 
 function FlowDaysGrid({
-  chainDone,
+  days,
   onSelect,
 }: {
-  chainDone: number;
+  days?: { day: string; status: string }[];
   onSelect: (href: string) => void;
 }) {
   const hrefs: Record<string, string> = {
@@ -420,9 +553,10 @@ function FlowDaysGrid({
   };
   return (
     <div className="mt-4 grid grid-cols-5 gap-2">
-      {FLOW_DAYS.map((d, i) => {
-        const done = i < chainDone;
-        const open = i === chainDone;
+      {FLOW_DAYS.map((d) => {
+        const ui = dayUiStatus(days, d.key);
+        const done = ui === 'done';
+        const open = ui === 'open';
         return (
           <button
             key={d.key}

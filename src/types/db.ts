@@ -35,6 +35,7 @@ export type FinanceDish = {
   safety_gbp: number;
   day_spent_gbp: number;
   day_cap_gbp: number;
+  total_gbp?: number;
   updated_at: string;
 };
 

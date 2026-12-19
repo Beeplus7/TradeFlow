@@ -57,7 +57,16 @@ rsync -az --delete \
 echo "==> Upload production env (public + server keys needed at runtime)"
 # Build a production env without local-only noise
 TMP_ENV="$(mktemp)"
-grep -E '^(EXPO_PUBLIC_|SUPABASE_|GOOGLE_|STRIPE_|REDIS_|TRADEFLOW_|NODE_ENV=)' .env | grep -v '^SUPABASE_DB_PASSWORD=' > "$TMP_ENV" || true
+grep -E '^(EXPO_PUBLIC_|NEXT_PUBLIC_|SUPABASE_|GOOGLE_|STRIPE_|REDIS_|TRADEFLOW_|NODE_ENV=)' .env | grep -v '^SUPABASE_DB_PASSWORD=' > "$TMP_ENV" || true
+if ! grep -q '^NEXT_PUBLIC_SUPABASE_URL=' "$TMP_ENV"; then
+  u="$(grep '^EXPO_PUBLIC_SUPABASE_URL=' .env | head -1 | cut -d= -f2-)"
+  if [[ -n "$u" ]]; then echo "NEXT_PUBLIC_SUPABASE_URL=$u" >> "$TMP_ENV"; fi
+fi
+if ! grep -q '^NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=' "$TMP_ENV"; then
+  k="$(grep '^EXPO_PUBLIC_SUPABASE_ANON_KEY=' .env | head -1 | cut -d= -f2-)"
+  if [[ -z "$k" ]]; then k="$(grep '^SUPABASE_PUBLISHABLE_KEY=' .env | head -1 | cut -d= -f2-)"; fi
+  if [[ -n "$k" ]]; then echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$k" >> "$TMP_ENV"; fi
+fi
 echo "NODE_ENV=production" >> "$TMP_ENV"
 "${SSH_BASE[@]}" "${VPS_USER}@${VPS_HOST}" "cat > '$VPS_DEPLOY_PATH/.env.production'" < "$TMP_ENV"
 rm -f "$TMP_ENV"

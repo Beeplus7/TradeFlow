@@ -1,5 +1,4 @@
 import { assertSupabase } from '../supabase';
-import { ensureFinanceDish } from './finance';
 import { pushTimeline } from './timeline';
 
 export type LegacyVault = {
@@ -13,7 +12,6 @@ export type LegacyVault = {
   updated_at: string;
 };
 
-/** 40 reinvest / 30 smile / 20 HMRC / 10 vault */
 export const LEGACY_SPLIT = {
   reinvest: 0.4,
   smile: 0.3,
@@ -21,68 +19,88 @@ export const LEGACY_SPLIT = {
   vault: 0.1,
 } as const;
 
-export async function ensureLegacyVault(userId: string): Promise<LegacyVault> {
+export async function fetchLatestLegacySplit(
+  userId: string,
+): Promise<LegacyVault | null> {
   const supabase = assertSupabase();
-  const existing = await supabase
-    .from('legacy_vaults')
+  const { data, error } = await supabase
+    .from('legacy_splits')
     .select('*')
     .eq('user_id', userId)
+    .order('split_at', { ascending: false })
+    .limit(1)
     .maybeSingle();
-  if (existing.error) throw existing.error;
-  if (existing.data) return existing.data as LegacyVault;
-
-  const { data, error } = await supabase
-    .from('legacy_vaults')
-    .insert({ user_id: userId })
-    .select('*')
-    .single();
   if (error) throw error;
-  return data as LegacyVault;
+  if (!data) return null;
+  return {
+    id: data.id,
+    user_id: data.user_id,
+    reinvest_gbp: Number(data.reinvest_gbp),
+    smile_gbp: Number(data.smile_gbp),
+    hmrc_gbp: Number(data.hmrc_gbp),
+    vault_gbp: Number(data.vault_gbp),
+    vault_unlock_at: data.vault_unlock_at,
+    updated_at: data.updated_at,
+  };
 }
 
-/** Paper Friday split dry-run against current live PnL / dish. */
+export async function ensureLegacyVault(userId: string): Promise<LegacyVault> {
+  const existing = await fetchLatestLegacySplit(userId);
+  if (existing) return existing;
+  return {
+    id: 'pending',
+    user_id: userId,
+    reinvest_gbp: 0,
+    smile_gbp: 0,
+    hmrc_gbp: 0,
+    vault_gbp: 0,
+    vault_unlock_at: null,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+/** Paper Friday split persisted to legacy_splits (40/30/20/10). */
 export async function runLegacySplit(
   userId: string,
-  smileOutGbp?: number,
+  grossGbp: number,
 ): Promise<LegacyVault> {
-  const dish = await ensureFinanceDish(userId);
-  const smile =
-    smileOutGbp ??
-    Math.max(0, Number(dish.live_gbp) - 20); // paper: surplus above baseline
-  const amount = Number(Math.max(0, smile).toFixed(2));
-
-  const reinvest = Number((amount * LEGACY_SPLIT.reinvest).toFixed(2));
-  const smilePart = Number((amount * LEGACY_SPLIT.smile).toFixed(2));
-  const hmrc = Number((amount * LEGACY_SPLIT.hmrc).toFixed(2));
-  const vault = Number((amount * LEGACY_SPLIT.vault).toFixed(2));
-
-  const current = await ensureLegacyVault(userId);
   const supabase = assertSupabase();
+  const gross = Number(Math.max(0, grossGbp).toFixed(2));
+  const { data: calc, error: rpcErr } = await supabase.rpc('calculate_legacy_split', {
+    p_gross: gross,
+  });
+  if (rpcErr) throw rpcErr;
+  const row = Array.isArray(calc) ? calc[0] : calc;
   const { data, error } = await supabase
-    .from('legacy_vaults')
-    .update({
-      reinvest_gbp: Number(current.reinvest_gbp) + reinvest,
-      smile_gbp: Number(current.smile_gbp) + smilePart,
-      hmrc_gbp: Number(current.hmrc_gbp) + hmrc,
-      vault_gbp: Number(current.vault_gbp) + vault,
-      vault_unlock_at: new Date(
-        Date.now() + 90 * 24 * 60 * 60 * 1000,
-      ).toISOString(),
-      updated_at: new Date().toISOString(),
+    .from('legacy_splits')
+    .insert({
+      user_id: userId,
+      gross_gbp: gross,
+      reinvest_gbp: row.reinvest_gbp,
+      smile_gbp: row.smile_gbp,
+      hmrc_gbp: row.hmrc_gbp,
+      vault_gbp: row.vault_gbp,
+      vault_unlock_at: row.vault_unlock_at,
     })
-    .eq('user_id', userId)
     .select('*')
     .single();
   if (error) throw error;
 
-  await pushTimeline(userId, 'legacy.split', {
-    amount,
-    reinvest,
-    smile: smilePart,
-    hmrc,
-    vault,
+  await pushTimeline(userId, 'legacy_split', {
+    message: `Legacy split PAPER · gross £${gross}`,
+    gross,
   });
-  return data as LegacyVault;
+
+  return {
+    id: data.id,
+    user_id: userId,
+    reinvest_gbp: Number(data.reinvest_gbp),
+    smile_gbp: Number(data.smile_gbp),
+    hmrc_gbp: Number(data.hmrc_gbp),
+    vault_gbp: Number(data.vault_gbp),
+    vault_unlock_at: data.vault_unlock_at,
+    updated_at: data.updated_at,
+  };
 }
 
 export function hmrcCsv(vault: LegacyVault): string {

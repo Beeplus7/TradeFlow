@@ -9,6 +9,7 @@ export function supabaseConfigured() {
 function supabaseUrl() {
   return (
     process.env.SUPABASE_URL ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL ||
     process.env.EXPO_PUBLIC_SUPABASE_URL ||
     ''
   ).replace(/\/$/, '');
@@ -16,8 +17,8 @@ function supabaseUrl() {
 
 function serviceKey() {
   return (
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
     ''
   );
 }
@@ -90,9 +91,13 @@ async function seedBots(userId) {
   const sb = getServiceSupabase();
   if (!sb) return;
   try {
-    await sb.rpc('seed_member_bots', { p_user: userId });
+    await sb.rpc('seed_user_bots', { p_user_id: userId });
   } catch {
-    /* migration may not be applied yet */
+    try {
+      await sb.rpc('seed_member_bots', { p_user: userId });
+    } catch {
+      /* legacy */
+    }
   }
 }
 

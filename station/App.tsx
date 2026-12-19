@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Anchor, Bell, Bot, ChevronDown, Coins, Crosshair, DollarSign, Download, Eye, Gauge, HeartPulse, Minimize2, Maximize2, Pause, Play, Radio, Shield, ShieldAlert, Sparkles, TrendingUp, Volume2, Waves, X, Zap } from 'lucide-react';
+import { Activity, Anchor, Bell, Bot, ChevronDown, ChevronLeft, ChevronRight, Coins, Crosshair, DollarSign, Download, Eye, Gauge, HeartPulse, Minimize2, Maximize2, Pause, Play, Radio, Shield, ShieldAlert, Sparkles, TrendingUp, Volume2, Waves, X, Zap } from 'lucide-react';
 
 type BotRec={id:string;name:string;desc:string;icon:string;status:'LIVE'|'ARMED'|'READY'|'PAUSED';fired:number;slider:number;pnl:string;last:string;next:string;accent:string};
 const INITIAL:BotRec[]=[
@@ -57,6 +57,7 @@ export default function App(){
  const [bots,setBots]=useState(INITIAL); const [botIds,setBotIds]=useState<Record<string,string>>({});
  const [tab,setTab]=useState('BOTS'); const [playing,setPlaying]=useState('EYES BOAT'); const [expanded,setExpanded]=useState(false);
  const [docked,setDocked]=useState(false); const [minimized,setMinimized]=useState(false);
+ const [collapsed,setCollapsed]=useState(false);
  const [pos,setPos]=useState({x:0,y:0}); const [dragging,setDragging]=useState(false); const dragRef=useRef({x:0,y:0,px:0,py:0});
  const [knobs,setKnobs]=useState({risk:72,cap:58,guardian:34,mode:1}); const [paused,setPaused]=useState(false);
  const [btc,setBtc]=useState(97482.40); const [eth,setEth]=useState(3421.18); const [sol,setSol]=useState(212.44); const [amount,setAmount]=useState('25');
@@ -71,6 +72,27 @@ export default function App(){
   window.addEventListener('message',onMsg);
   return()=>window.removeEventListener('message',onMsg);
  },[]);
+
+ useEffect(()=>{
+  if(typeof localStorage==='undefined') return;
+  if(localStorage.getItem('tradeflow_floater_collapsed')==='1'){
+   setCollapsed(true); setDocked(true); setMinimized(false);
+  }
+ },[]);
+
+ const collapseToSidebar=()=>{
+  setCollapsed(true); setDocked(true); setMinimized(false); setPos({x:0,y:0});
+  try{ localStorage.setItem('tradeflow_floater_collapsed','1'); }catch{/* ignore */}
+  setNotice('Floater collapsed to command sidebar — tap the rail to expand.');
+ };
+ const expandFromSidebar=()=>{
+  setCollapsed(false); setDocked(true); setMinimized(false);
+  try{ localStorage.setItem('tradeflow_floater_collapsed','0'); }catch{/* ignore */}
+ };
+ const toggleDock=()=>{
+  if(docked && !collapsed){ setDocked(false); setCollapsed(false); return; }
+  setDocked(v=>!v); setCollapsed(false);
+ };
 
  const applyDesk=async()=>{
   try{
@@ -121,7 +143,7 @@ export default function App(){
  };
  useEffect(()=>{ const h=(e:KeyboardEvent)=>{ if((e.target as HTMLElement)?.tagName==='INPUT') return; const map:Record<string,number>={'1':0,'2':1,'3':2,'4':3,'5':4,'6':5,'7':6,'8':7,'9':0,'q':0,'w':1,'e':2}; const k=e.key.toLowerCase(); if(map[k]!=null && bots[map[k]]) fireBot(bots[map[k]]); }; window.addEventListener('keydown',h); return()=>window.removeEventListener('keydown',h); },[bots,killed,botIds]);
  const saveName=async()=>{ const clean=draftName.trim()||'TradeFlow Trader'; setName(clean); try{ if(profileId) await api('records.replace',{collection:'tradeflow_profile',id:profileId,value:{name:clean}}); else { const c:any=await api('records.create',{collection:'tradeflow_profile',value:{name:clean}}); setProfileId(c.id);} setSaveMsg('Name saved.'); }catch{ setSaveMsg('Name updated locally — records unavailable.'); } };
- const startDrag=(e:React.MouseEvent)=>{ if(docked) return; setDragging(true); dragRef.current={x:e.clientX,y:e.clientY,px:pos.x,py:pos.y}; };
+ const startDrag=(e:React.MouseEvent)=>{ if(docked||collapsed) return; setDragging(true); dragRef.current={x:e.clientX,y:e.clientY,px:pos.x,py:pos.y}; };
  useEffect(()=>{ if(!dragging) return; const move=(e:MouseEvent)=>setPos({x:Math.max(-280,Math.min(window.innerWidth-280,dragRef.current.px+e.clientX-dragRef.current.x)),y:Math.max(0,Math.min(620,dragRef.current.py+e.clientY-dragRef.current.y))}); const up=()=>setDragging(false); window.addEventListener('mousemove',move); window.addEventListener('mouseup',up); return()=>{window.removeEventListener('mousemove',move);window.removeEventListener('mouseup',up)}; },[dragging,pos]);
  const knobDrag=(key:'risk'|'cap'|'guardian',e:React.PointerEvent)=>{ const startY=e.clientY; const start=knobs[key]; const move=(ev:PointerEvent)=>setKnobs(k=>({...k,[key]:Math.max(0,Math.min(100,Math.round(start+(startY-ev.clientY)*.45)))})); const up=()=>window.removeEventListener('pointermove',move); window.addEventListener('pointermove',move); window.addEventListener('pointerup',up,{once:true}); };
  const modes=['CONSERVATIVE','BALANCED','AGGRESSIVE']; const totalFired=bots.reduce((a,b)=>a+b.fired,0);
@@ -155,9 +177,35 @@ export default function App(){
     <section className="rounded-2xl border border-white/10 bg-[#0D213F] p-4"><h2 className="text-sm font-black tracking-widest">ELITE FLOW</h2><div className="mt-3 space-y-2">{[['WHALE ALERT','0x8F… bought 42 ETH', '2m'],['UPRM','Welcome sequence sent','8m'],['ELITE SIGNAL','SOL momentum building','14m']].map(([a,b,c])=><div key={a} className="flex items-center justify-between gap-2 rounded-lg bg-black/25 px-3 py-2 text-xs"><span className="font-black text-[var(--gold)]">{a}</span><span className="min-w-0 flex-1 truncate text-[#C6CFDF]">{b}</span><span className="text-[#9AA7BF]">{c}</span></div>)}</div><div className="mt-4"><p className="text-[11px] font-black tracking-widest">UPRM TIMELINE</p><div className="mt-2 flex items-center gap-1">{['MON','TUE','WED','THU','FRI'].map((d,i)=><React.Fragment key={d}><span className={`grid h-8 w-8 place-items-center rounded-full text-[10px] font-black ${i<2?'bg-[var(--gold)] text-black':i===2?'border-2 border-[var(--gold)] text-[var(--gold)]':'bg-white/10'}`}>{d.slice(0,2)}</span>{i<4 && <span className="h-[2px] flex-1 bg-white/20"/>}</React.Fragment>)}</div></div></section>
    </div>
 
-   {/* FLOARTER */}
-   <section aria-label="TradeFlow Floater" className={`z-20 mt-4 rounded-[22px] border-2 border-[var(--gold)] bg-[#071426] shadow-[0_28px_80px_rgba(0,0,0,.65),0_0_45px_rgba(212,175,55,.18)] ${docked?'lg:fixed lg:right-3 lg:top-[104px] lg:m-0 lg:w-[470px]':'lg:absolute lg:left-1/2 lg:top-[118px] lg:m-0 lg:w-[920px] lg:max-w-[calc(100%-2rem)]'}`} style={!docked?{transform:window.innerWidth>1024?`translate(calc(-50% + ${pos.x}px), ${pos.y}px)`:'none'}:undefined}>
-    <div onMouseDown={startDrag} className="flex cursor-grab flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--line)] px-3 py-2.5 active:cursor-grabbing sm:px-4"><span className="flex shrink-0 gap-1"><i className="h-2.5 w-2.5 rounded-full bg-[#EF4444]"/><i className="h-2.5 w-2.5 rounded-full bg-[var(--gold)]"/><i className="h-2.5 w-2.5 rounded-full bg-[#22C55E]"/></span><h1 className="min-w-0 flex-1 basis-[150px] text-[12px] font-black leading-tight tracking-wide [overflow-wrap:anywhere] sm:text-sm">TRADEFLOW FLOARTER <span className="text-[var(--gold)]">• BOT COMMAND</span></h1><span className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[10px] font-black ${killed?'bg-red-600':'bg-[#22C55E] text-black'}`}><span className="live-dot h-1.5 w-1.5 rounded-full bg-current"/>{killed?'STOPPED':'LIVE'}</span><button onClick={()=>setDocked(!docked)} className="shrink-0 rounded bg-[#22D3EE] px-2 py-1 text-[10px] font-black text-black"> {docked?'UNDOCK':'DOCK'} </button><button onClick={()=>setMinimized(!minimized)} className="shrink-0 rounded border border-white/20 p-1" aria-label="Minimize or expand floater">{minimized?<Maximize2 size={14}/>:<Minimize2 size={14}/>}</button></div>
+   {/* FLOARTER — collapsed rail sits with command center on the right */}
+   {collapsed && (
+    <aside
+      aria-label="TradeFlow Floater collapsed"
+      className="fixed right-0 top-[52px] z-30 flex h-[calc(100vh-52px)] w-[3.25rem] flex-col items-center border-l-2 border-[var(--gold)] bg-[#071426]/98 py-4 shadow-[-8px_0_32px_rgba(0,0,0,.45)] sm:top-[56px] lg:w-14"
+    >
+      <button
+        type="button"
+        onClick={expandFromSidebar}
+        className="grid h-10 w-10 place-items-center rounded-lg border border-[var(--gold)]/50 bg-[#0E1D3D] text-[var(--gold)]"
+        aria-label="Expand bot command floater"
+      >
+        <ChevronLeft size={20} />
+      </button>
+      <span className={`mt-4 flex h-2.5 w-2.5 shrink-0 rounded-full ${killed?'bg-red-500':'bg-[#22C55E]'} live-dot`} />
+      <p
+        className="mt-6 flex-1 text-[10px] font-black tracking-[0.2em] text-[var(--gold)] [writing-mode:vertical-rl] rotate-180"
+        style={{ textOrientation: 'mixed' }}
+      >
+        BOT CMD
+      </p>
+      <span className="mb-2 text-[9px] font-black tabular-nums text-[#9AA7BF]">{totalFired}</span>
+      <span className="grid h-8 w-8 place-items-center rounded bg-[var(--gold)] text-[9px] font-black text-[#0A1931]">TF</span>
+    </aside>
+   )}
+
+   {!collapsed && (
+   <section aria-label="TradeFlow Floater" className={`z-20 mt-4 rounded-[22px] border-2 border-[var(--gold)] bg-[#071426] shadow-[0_28px_80px_rgba(0,0,0,.65),0_0_45px_rgba(212,175,55,.18)] transition-[width,transform] duration-200 ${docked?'lg:fixed lg:right-3 lg:top-[104px] lg:m-0 lg:w-[470px] lg:max-h-[calc(100vh-120px)] lg:overflow-y-auto':'lg:absolute lg:left-1/2 lg:top-[118px] lg:m-0 lg:w-[920px] lg:max-w-[calc(100%-2rem)]'}`} style={!docked?{transform:typeof window!=='undefined'&&window.innerWidth>1024?`translate(calc(-50% + ${pos.x}px), ${pos.y}px)`:'none'}:undefined}>
+    <div onMouseDown={startDrag} className="flex cursor-grab flex-wrap items-center gap-x-2 gap-y-2 border-b border-[var(--line)] px-3 py-2.5 active:cursor-grabbing sm:px-4"><span className="flex shrink-0 gap-1"><i className="h-2.5 w-2.5 rounded-full bg-[#EF4444]"/><i className="h-2.5 w-2.5 rounded-full bg-[var(--gold)]"/><i className="h-2.5 w-2.5 rounded-full bg-[#22C55E]"/></span><h1 className="min-w-0 flex-1 basis-[150px] text-[12px] font-black leading-tight tracking-wide [overflow-wrap:anywhere] sm:text-sm">TRADEFLOW FLOARTER <span className="text-[var(--gold)]">• BOT COMMAND</span></h1><span className={`flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-[10px] font-black ${killed?'bg-red-600':'bg-[#22C55E] text-black'}`}><span className="live-dot h-1.5 w-1.5 rounded-full bg-current"/>{killed?'STOPPED':'LIVE'}</span><button type="button" onClick={toggleDock} className="shrink-0 rounded bg-[#22D3EE] px-2 py-1 text-[10px] font-black text-black">{docked?'UNDOCK':'DOCK'}</button><button type="button" onClick={collapseToSidebar} className="inline-flex shrink-0 items-center gap-1 rounded border border-[var(--gold)]/60 bg-[#0E1D3D] px-2 py-1 text-[10px] font-black text-[var(--gold)]" aria-label="Collapse floater to command sidebar"><ChevronRight size={12}/> SIDEBAR</button><button type="button" onClick={()=>setMinimized(!minimized)} className="shrink-0 rounded border border-white/20 p-1" aria-label="Minimize or expand floater">{minimized?<Maximize2 size={14}/>:<Minimize2 size={14}/>}</button></div>
     {!minimized && <div className="p-3 sm:p-4">
      <div className="flex flex-wrap gap-2">{['BOTS','LIVE TRADE','GUARDIAN','SIGNALS'].map(t=><button key={t} onClick={()=>setTab(t)} className={`rounded-full px-3 py-1.5 text-[11px] font-black ${tab===t?'bg-[var(--gold)] text-[#0A1931]':'border border-white/20'}`}>{t}</button>)}</div>
      {tab==='BOTS' && <div className="mt-4">
@@ -176,8 +224,9 @@ export default function App(){
      {tab==='SIGNALS' && <div className="mt-4 space-y-2">{[['WHALE','Large wallet moved 42 ETH','HIGH'],['MOMENTUM','SOL strength building','MEDIUM'],['DISCIPLINE','No tilt detected','LOW']].map(([a,b,c])=><div key={a} className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-black/25 px-3 py-3 text-sm"><span className="font-black">{a}</span><span className="min-w-0 flex-1 truncate text-[#9AA7BF]">{b}</span><b className="text-[var(--gold)]">{c}</b></div>)}</div>}
     </div>}
    </section>
+   )}
 
-   <div className={`grid gap-3 ${docked?'lg:mr-[490px]':''}`}>
+   <div className={`grid gap-3 transition-[margin] duration-200 ${docked && !collapsed?'lg:mr-[490px]':''} ${collapsed?'lg:mr-14':''}`}>
     <section className="mt-3 min-w-0 rounded-2xl border border-white/10 bg-[#0D213F] p-4"><div className="flex min-w-0 flex-wrap items-center justify-between gap-2"><h2 className="min-w-0 flex-1 text-sm font-black leading-snug tracking-widest [overflow-wrap:anywhere]">BOT MONITOR PANEL — ALL ACTIVE BOTS</h2><button onClick={()=>setShowAll(!showAll)} className="shrink-0 text-[11px] font-black text-[var(--gold)]">{showAll?'SHOW LESS':'SHOW ALL BOTS'}</button></div><div className="mt-3 overflow-x-auto"><table className="w-full min-w-[820px] text-left text-xs"><thead className="text-[10px] tracking-widest text-[#9AA7BF]"><tr><th className="p-2">NAME</th><th className="p-2">STATUS</th><th className="p-2">LAST ACTION</th><th className="p-2">NEXT CRON</th><th className="p-2">PnL</th><th className="p-2">FIRED</th><th className="p-2">KILL</th></tr></thead><tbody>{bots.map(b=><tr key={b.id} className="border-t border-white/10"><td className="p-2 font-black [overflow-wrap:anywhere]">{b.name}</td><td className="p-2"><span className="rounded-full bg-white/10 px-2 py-1 text-[10px] font-black">{b.status}</span></td><td className="max-w-[220px] p-2 text-[#9AA7BF] [overflow-wrap:anywhere]">{b.last}</td><td className="p-2">{b.next}</td><td className="p-2 font-black text-[#22C55E]">{b.pnl}</td><td className="p-2 font-black">{b.fired}</td><td className="p-2"><button onClick={()=>setBots(prev=>prev.map(x=>x.id===b.id?{...x,status:'PAUSED'}:x))} className="rounded bg-red-600 px-2 py-1 text-[10px] font-black">KILL</button></td></tr>)}</tbody></table></div></section>
     <section className="grid gap-3 lg:grid-cols-[1.2fr_.8fr]"><div className="rounded-2xl border border-white/10 bg-[#0D213F] p-4"><h2 className="flex items-center gap-2 text-sm font-black tracking-widest"><Activity size={16} className="text-[var(--gold)]"/> ACTIVITY FEED</h2><ul className="mt-3 space-y-2 text-xs">{feed.slice(0,showAll?12:6).map((f,i)=><li key={i} className="rounded-lg bg-black/25 px-3 py-2 [overflow-wrap:anywhere]">{f}</li>)}</ul></div><div className="rounded-2xl border border-white/10 bg-[#0D213F] p-4"><h2 className="flex items-center gap-2 text-sm font-black tracking-widest"><Coins size={16} className="text-[var(--gold)]"/> ORDER BOOK + RECENT TRADES</h2><div className="mt-3 grid grid-cols-2 gap-2 text-xs"><div className="space-y-1">{[['SELL','£97,520','0.012'],['SELL','£97,498','0.031'],['SELL','£97,482','0.008']].map(([a,b,c])=><p key={b} className="flex justify-between rounded bg-red-500/10 px-2 py-1"><span>{a}</span><b>{b}</b><span>{c}</span></p>)}</div><div className="space-y-1">{[['BUY','£97,455','0.021'],['BUY','£97,431','0.014'],['BUY','£97,410','0.042']].map(([a,b,c])=><p key={b} className="flex justify-between rounded bg-green-500/10 px-2 py-1"><span>{a}</span><b>{b}</b><span>{c}</span></p>)}</div></div><p className="mt-3 text-xs text-[#9AA7BF]">Recent: BTC/USDT filled • ETH/USDT filled • SOL/USDT queued.</p></div></section>
    </div>

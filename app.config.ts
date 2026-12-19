@@ -37,8 +37,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     typedRoutes: true,
   },
   extra: {
-    supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL ?? '',
+    supabaseUrl:
+      process.env.NEXT_PUBLIC_SUPABASE_URL ??
+      process.env.EXPO_PUBLIC_SUPABASE_URL ??
+      '',
     supabaseAnonKey:
+      process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ??
       process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ??
       process.env.SUPABASE_PUBLISHABLE_KEY ??
       '',
@@ -51,8 +55,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // Presence flags only — never expose tokens/secrets to the client bundle
     credentials: {
       supabase:
-        has('EXPO_PUBLIC_SUPABASE_URL') &&
-        (has('EXPO_PUBLIC_SUPABASE_ANON_KEY') || has('SUPABASE_PUBLISHABLE_KEY')),
+        (has('NEXT_PUBLIC_SUPABASE_URL') || has('EXPO_PUBLIC_SUPABASE_URL')) &&
+        (has('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY') ||
+          has('EXPO_PUBLIC_SUPABASE_ANON_KEY') ||
+          has('SUPABASE_PUBLISHABLE_KEY')),
       googleAuth: has('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID'),
       github: has('GITHUB_OWNER') && has('GITHUB_REPO'),
       vps: has('VPS_HOST') && has('VPS_USER') && has('EXPO_PUBLIC_API_BASE_URL'),

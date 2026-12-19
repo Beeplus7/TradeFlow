@@ -1,7 +1,7 @@
 import { assertSupabase } from '../supabase';
-import { currentWeekStart } from '../week';
-import type { Journey } from '../../types/db';
 import { GO_THRESHOLD } from '../../types/db';
+import type { Journey } from '../../types/db';
+import { ensureWeekJourney, markDayDone } from './journey';
 
 export type Regime = 'calm' | 'normal' | 'volatile' | 'extreme';
 
@@ -19,7 +19,6 @@ function regimeFromScore(score: number): Regime {
   return 'calm';
 }
 
-/** Local deterministic score so offline / API fail still demos the meter. */
 function localScore(): number {
   const day = new Date().toISOString().slice(0, 10);
   let hash = 0;
@@ -64,16 +63,7 @@ export async function runAssessment(): Promise<AssessmentResult> {
 }
 
 export async function fetchWeekJourney(userId: string): Promise<Journey | null> {
-  const supabase = assertSupabase();
-  const week = currentWeekStart();
-  const { data, error } = await supabase
-    .from('journeys')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('week_start', week)
-    .maybeSingle();
-  if (error) throw error;
-  return data as Journey | null;
+  return ensureWeekJourney(userId);
 }
 
 export async function saveAssessment(
@@ -81,26 +71,22 @@ export async function saveAssessment(
   result: AssessmentResult,
 ): Promise<Journey> {
   const supabase = assertSupabase();
-  const week = currentWeekStart();
-  const { data, error } = await supabase
-    .from('journeys')
-    .upsert(
-      {
-        user_id: userId,
-        week_start: week,
-        go_score: result.score,
-        mon_done: result.go,
-      },
-      { onConflict: 'user_id,week_start' },
-    )
-    .select('*')
-    .single();
+  const decision = result.go ? 'go' : 'no_go';
+  const { error } = await supabase.from('assessment_runs').insert({
+    user_id: userId,
+    score_pct: result.score,
+    threshold_pct: GO_THRESHOLD,
+    decision,
+    answers: {},
+    regime: { label: result.regime, source: result.source },
+  });
   if (error) throw error;
 
-  await supabase.from('timeline').insert({
+  await supabase.from('uprm_timeline').insert({
     user_id: userId,
-    event_key: result.go ? 'assessment.go' : 'assessment.nogo',
-    payload: {
+    event_type: result.go ? 'assessment_go' : 'assessment_nogo',
+    message: `Assessment ${result.score}% ${result.go ? 'GO' : 'NO-GO'} (PAPER check)`,
+    metadata: {
       score: result.score,
       regime: result.regime,
       source: result.source,
@@ -108,5 +94,8 @@ export async function saveAssessment(
     },
   });
 
-  return data as Journey;
+  if (result.go) {
+    await markDayDone(userId, 'mon');
+  }
+  return ensureWeekJourney(userId);
 }

@@ -70,7 +70,7 @@ export default function LegacyScreen() {
     setBusy(true);
     setError(null);
     try {
-      const v = await runLegacySplit(user.id);
+      const v = await runLegacySplit(user.id, 100);
       setVault(v);
       setCsv(hmrcCsv(v));
       if (!friDone) {

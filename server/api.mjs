@@ -8,7 +8,13 @@ import {
   verifyCaptainPassword,
   verifyCaptainToken,
 } from './captainAuth.mjs';
-import { syncBotFire, syncStation } from './botSupabase.mjs';
+import {
+  fetchBotsDesk,
+  rpcFireBot,
+  rpcGoLive,
+  rpcKillBot,
+  rpcKillSwitch,
+} from './botSupabase.mjs';
 import {
   fireBot,
   getBotsStatus,
@@ -32,8 +38,10 @@ import {
   registerMember,
   saveMemberOnboarding,
   verifyMemberToken,
+  getMemberSupabaseUserId,
 } from './memberStore.mjs';
-import { supabaseConfigured } from './supabaseAdmin.mjs';
+import { completeJourneyDay, loadUpRmDesk, updateDisplayName } from './uprmDesk.mjs';
+import { getServiceSupabase, supabaseConfigured } from './supabaseAdmin.mjs';
 
 await bootstrapMembers();
 
@@ -48,7 +56,7 @@ const readiness = {
   prefix: process.env.REDIS_PREFIX || 'tradeflow:',
   captain: captainAuthConfigured(),
   member_auth: true,
-  bots_persistence: 'json_vps',
+  bots_persistence: supabaseConfigured() ? 'supabase_primary' : 'json_vps',
   supabase_linked: supabaseConfigured(),
   surfaces: {
     marketing: true,
@@ -127,7 +135,18 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (url === '/health' || url === '/api/health' || url === '/healthz') {
-    return json(req, res, 200, { ok: true, service: 'tradeflow-api' });
+    let db = 'not_configured';
+    if (supabaseConfigured()) {
+      const sb = getServiceSupabase();
+      const { error } = await sb.from('profiles').select('id').limit(1);
+      db = error ? 'error' : 'ok';
+    }
+    return json(req, res, 200, {
+      ok: true,
+      service: 'tradeflow-api',
+      supabase: db,
+      bots_persistence: readiness.bots_persistence,
+    });
   }
 
   if (url === '/readiness' || url === '/api/readiness') {
@@ -253,14 +272,71 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (
+    (url === '/api/uprm/desk' || url === '/uprm/desk') &&
+    req.method === 'GET'
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) {
+      return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    }
+    try {
+      const desk = await loadUpRmDesk(userId);
+      return json(req, res, desk.ok ? 200 : 503, desk);
+    } catch (err) {
+      logError('uprm_desk', { error: String(err) });
+      return json(req, res, 500, { ok: false, error: 'uprm_desk_failed' });
+    }
+  }
+
+  if (
+    (url === '/api/uprm/journey/complete' || url === '/uprm/journey/complete') &&
+    req.method === 'POST'
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) {
+      return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const day = String(body.day ?? '');
+      if (!['mon', 'tue', 'wed', 'thu', 'fri'].includes(day)) {
+        return json(req, res, 400, { ok: false, error: 'invalid_day' });
+      }
+      const result = await completeJourneyDay(userId, day);
+      return json(req, res, result.ok ? 200 : 409, result);
+    } catch {
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
+    }
+  }
+
+  if (
     (url === '/api/bots/status' || url === '/bots/status') &&
     req.method === 'GET'
   ) {
     if (!memberEmail) {
       return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
     }
+    if (supabaseConfigured()) {
+      const desk = await fetchBotsDesk(memberEmail);
+      if (desk?.bots?.length) {
+        return json(req, res, 200, {
+          ok: true,
+          source: 'supabase',
+          paper_mode: desk.paper_mode,
+          station: desk.station,
+          gate5: desk.gate5,
+          bots: desk.bots,
+        });
+      }
+    }
     const status = getBotsStatus(memberEmail);
-    return json(req, res, 200, { ok: true, ...status });
+    return json(req, res, 200, { ok: true, source: 'json', ...status });
   }
 
   if (
@@ -270,11 +346,23 @@ const server = http.createServer(async (req, res) => {
     if (!memberEmail) {
       return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
     }
+    if (supabaseConfigured()) {
+      const desk = await fetchBotsDesk(memberEmail);
+      if (desk) {
+        return json(req, res, 200, {
+          ok: true,
+          source: 'supabase',
+          paper_mode: desk.paper_mode,
+          station: desk.station,
+          gate5: desk.gate5,
+        });
+      }
+    }
     const status = getStationStatus(memberEmail);
-    return json(req, res, 200, { ok: true, ...status });
+    return json(req, res, 200, { ok: true, source: 'json', ...status });
   }
 
-  const botFire = url.match(/^\/api\/bots\/([a-z]+)\/fire$/);
+  const botFire = url.match(/^\/api\/bots\/([a-z-]+)\/fire$/);
   if (botFire && req.method === 'POST') {
     if (!memberEmail) {
       return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
@@ -283,26 +371,55 @@ const server = http.createServer(async (req, res) => {
     if (!rateLimitFire(memberEmail, botId)) {
       return json(req, res, 429, clientError('rate_limited', 'Max 1 fire / 2s'));
     }
+    if (supabaseConfigured()) {
+      const rpc = await rpcFireBot(memberEmail, botId);
+      if (rpc.ok) {
+        logInfo('bot_fire', { email: memberEmail, botId, source: 'supabase' });
+        return json(req, res, 200, {
+          ok: true,
+          source: 'supabase',
+          bot: rpc.bot,
+          paper_mode: true,
+        });
+      }
+      if (rpc.error !== 'supabase_link_missing') {
+        const code =
+          rpc.error?.includes('not fireable') || rpc.error?.includes('paused')
+            ? 409
+            : 400;
+        return json(req, res, code, { ok: false, error: rpc.error });
+      }
+    }
     const result = fireBot(memberEmail, botId);
     if (!result.ok) {
       return json(req, res, result.code || 400, result);
     }
-    await syncBotFire(memberEmail, botId, result.bot, result.event);
-    logInfo('bot_fire', { email: memberEmail, botId });
-    return json(req, res, 200, result);
+    logInfo('bot_fire', { email: memberEmail, botId, source: 'json' });
+    return json(req, res, 200, { ...result, source: 'json' });
   }
 
-  const botKill = url.match(/^\/api\/bots\/([a-z]+)\/kill$/);
+  const botKill = url.match(/^\/api\/bots\/([a-z-]+)\/kill$/);
   if (botKill && req.method === 'POST') {
     if (!memberEmail) {
       return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
     }
-    const result = killBot(memberEmail, botKill[1]);
+    const botId = botKill[1];
+    if (supabaseConfigured()) {
+      const rpc = await rpcKillBot(memberEmail, botId);
+      if (rpc.ok) {
+        logInfo('bot_kill', { email: memberEmail, botId, source: 'supabase' });
+        return json(req, res, 200, { ...rpc, source: 'supabase' });
+      }
+      if (rpc.code) {
+        return json(req, res, rpc.code, rpc);
+      }
+    }
+    const result = killBot(memberEmail, botId);
     if (!result.ok) {
       return json(req, res, result.code || 400, result);
     }
-    logInfo('bot_kill', { email: memberEmail, botId: botKill[1] });
-    return json(req, res, 200, result);
+    logInfo('bot_kill', { email: memberEmail, botId });
+    return json(req, res, 200, { ...result, source: 'json' });
   }
 
   if (
@@ -312,13 +429,28 @@ const server = http.createServer(async (req, res) => {
     if (!memberEmail) {
       return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
     }
+    if (supabaseConfigured()) {
+      const rpc = await rpcGoLive(memberEmail);
+      if (rpc.ok) {
+        const desk = await fetchBotsDesk(memberEmail);
+        logInfo('station_go_live', { email: memberEmail, source: 'supabase' });
+        return json(req, res, 200, {
+          ok: true,
+          source: 'supabase',
+          station: desk?.station,
+          session: rpc.session,
+        });
+      }
+      if (rpc.error !== 'supabase_link_missing') {
+        return json(req, res, 409, { ok: false, error: rpc.error });
+      }
+    }
     const result = goLive(memberEmail);
     if (!result.ok) {
       return json(req, res, result.code || 409, result);
     }
-    await syncStation(memberEmail, result.station, 'go_live');
     logInfo('station_go_live', { email: memberEmail });
-    return json(req, res, 200, result);
+    return json(req, res, 200, { ...result, source: 'json' });
   }
 
   if (
@@ -328,10 +460,25 @@ const server = http.createServer(async (req, res) => {
     if (!memberEmail) {
       return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
     }
+    if (supabaseConfigured()) {
+      const rpc = await rpcKillSwitch(memberEmail, 'api');
+      if (rpc.ok) {
+        const desk = await fetchBotsDesk(memberEmail);
+        logInfo('station_kill_switch', { email: memberEmail, source: 'supabase' });
+        return json(req, res, 200, {
+          ok: true,
+          source: 'supabase',
+          station: desk?.station,
+          gate5: desk?.gate5,
+        });
+      }
+      if (rpc.error !== 'supabase_link_missing') {
+        return json(req, res, 409, { ok: false, error: rpc.error });
+      }
+    }
     const result = killSwitch(memberEmail);
-    await syncStation(memberEmail, result.station, 'kill_switch');
     logInfo('station_kill_switch', { email: memberEmail });
-    return json(req, res, 200, result);
+    return json(req, res, 200, { ...result, source: 'json' });
   }
 
   return json(req, res, 404, {

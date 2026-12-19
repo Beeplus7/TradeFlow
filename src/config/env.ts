@@ -43,8 +43,11 @@ const readPublic = (key: string, fromExtra: string | undefined): string => {
 };
 
 export const env = {
-  supabaseUrl: readPublic('EXPO_PUBLIC_SUPABASE_URL', extra.supabaseUrl),
+  supabaseUrl:
+    readPublic('NEXT_PUBLIC_SUPABASE_URL', undefined) ||
+    readPublic('EXPO_PUBLIC_SUPABASE_URL', extra.supabaseUrl),
   supabaseAnonKey:
+    readPublic('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY', undefined) ||
     readPublic('EXPO_PUBLIC_SUPABASE_ANON_KEY', extra.supabaseAnonKey) ||
     readPublic('SUPABASE_PUBLISHABLE_KEY', undefined),
   googleWebClientId: readPublic(
@@ -80,7 +83,10 @@ export function getCredentialStatuses(): CredentialStatus[] {
       ready: supabaseReady,
       missing: supabaseReady
         ? []
-        : ['EXPO_PUBLIC_SUPABASE_URL', 'EXPO_PUBLIC_SUPABASE_ANON_KEY'],
+        : [
+            'EXPO_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_URL',
+            'NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY or EXPO_PUBLIC_SUPABASE_ANON_KEY',
+          ],
     },
     {
       group: 'googleAuth',

@@ -44,6 +44,7 @@
     "start:api": "node server/api.mjs",
     "start:worker": "node server/worker.mjs",
     "deploy:vps": "bash deploy/deploy.sh",
+    "lint": "npm run typecheck && node --check server/api.mjs && node --check server/uprmDesk.mjs && node --check server/botSupabase.mjs",
     "typecheck": "tsc --noEmit",
     "db:push": "supabase db push",
     "db:link": "supabase link --project-ref wexjbubhgeldxmnkqvrb"

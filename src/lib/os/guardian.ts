@@ -2,6 +2,8 @@ import { assertSupabase } from '../supabase';
 import type { Profile } from '../../types/db';
 import { ensureFinanceDish } from './finance';
 import { fetchProfile } from './profile';
+import { readMemberToken } from '../auth/memberDesk';
+import { env } from '../../config/env';
 
 export type GuardianStatus = 'protected' | 'triggered';
 
@@ -17,122 +19,69 @@ export type GuardianState = {
   updated_at: string;
 };
 
-export async function ensureGuardianState(
-  userId: string,
-): Promise<GuardianState> {
+function clampThreshold(pct: number | null | undefined): 8 | 15 | 25 {
+  if (pct === 8 || pct === 15 || pct === 25) return pct;
+  return 15;
+}
+
+export async function fetchGuardianSettings(userId: string) {
   const supabase = assertSupabase();
-  const existing = await supabase
-    .from('guardian_states')
+  const { data, error } = await supabase
+    .from('guardian_settings')
     .select('*')
     .eq('user_id', userId)
     .maybeSingle();
-  if (existing.error) throw existing.error;
-  if (existing.data) return existing.data as GuardianState;
-
-  const profile = await fetchProfile(userId);
-  const dish = await ensureFinanceDish(userId);
-  const equity = Number(dish.live_gbp);
-  const { data, error } = await supabase
-    .from('guardian_states')
-    .insert({
-      user_id: userId,
-      status: 'protected',
-      risk_pct: profile?.risk_pct ?? 15,
-      peak_equity_gbp: equity,
-      equity_gbp: equity,
-      drawdown_pct: 0,
-      vault_gbp: Number(dish.safety_gbp),
-    })
-    .select('*')
-    .single();
   if (error) throw error;
-  return data as GuardianState;
+  return data;
 }
 
-export function computeDrawdown(peak: number, equity: number): number {
-  if (peak <= 0) return 0;
-  const dd = ((peak - equity) / peak) * 100;
-  return Number(Math.max(0, dd).toFixed(2));
-}
-
-/**
- * Paper Guardian check (~10s cron equivalent).
- * Syncs equity from finance dish, updates peak/drawdown, triggers tap-out.
- */
-export async function runGuardianCheck(
+export async function ensureGuardianState(
   userId: string,
 ): Promise<GuardianState> {
-  const supabase = assertSupabase();
-  const [state, dish, profile] = await Promise.all([
-    ensureGuardianState(userId),
+  const [settings, dish, profile] = await Promise.all([
+    fetchGuardianSettings(userId),
     ensureFinanceDish(userId),
     fetchProfile(userId),
   ]);
-
-  if (state.status === 'triggered') return state;
-
-  const riskPct = (profile?.risk_pct ?? state.risk_pct ?? 15) as 8 | 15 | 25;
+  const risk = clampThreshold(
+    profile?.risk_pct ?? settings?.threshold_pct ?? 15,
+  );
+  const armed = settings?.armed ?? true;
   const equity = Number(dish.live_gbp);
-  const peak = Math.max(Number(state.peak_equity_gbp), equity);
-  const drawdown = computeDrawdown(peak, equity);
+  const vault = Number(settings?.safety_vault_gbp ?? dish.safety_gbp ?? 10);
+  const latestEvent = await fetchGuardianEvents(userId, 1);
+  const triggered =
+    latestEvent[0]?.event_type === 'kill_switch' ? 'triggered' : null;
 
-  if (drawdown >= riskPct) {
-    // Tap-out: protect £10 vault, zero live desk for the session
-    const vault = Number(dish.safety_gbp);
-    const { data, error } = await supabase
-      .from('guardian_states')
-      .update({
-        status: 'triggered',
-        risk_pct: riskPct,
-        peak_equity_gbp: peak,
-        equity_gbp: equity,
-        drawdown_pct: drawdown,
-        vault_gbp: vault,
-        locked_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('user_id', userId)
-      .select('*')
-      .single();
-    if (error) throw error;
-
-    await supabase
-      .from('finance_dishes')
-      .update({
-        live_gbp: 0,
-        safety_gbp: Number((vault + equity).toFixed(2)),
-        updated_at: new Date().toISOString(),
-      })
-      .eq('user_id', userId);
-
-    await supabase.from('timeline').insert({
-      user_id: userId,
-      event_key: 'guardian.triggered',
-      payload: { drawdown_pct: drawdown, risk_pct: riskPct },
-    });
-
-    return data as GuardianState;
-  }
-
-  const { data, error } = await supabase
-    .from('guardian_states')
-    .update({
-      status: 'protected',
-      risk_pct: riskPct,
-      peak_equity_gbp: peak,
-      equity_gbp: equity,
-      drawdown_pct: drawdown,
-      vault_gbp: Number(dish.safety_gbp),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('user_id', userId)
-    .select('*')
-    .single();
-  if (error) throw error;
-  return data as GuardianState;
+  return {
+    user_id: userId,
+    status: triggered && !armed ? 'triggered' : 'protected',
+    risk_pct: risk,
+    peak_equity_gbp: equity,
+    equity_gbp: equity,
+    drawdown_pct: 0,
+    vault_gbp: vault,
+    locked_at: null,
+    updated_at: settings?.updated_at ?? new Date().toISOString(),
+  };
 }
 
-/** Dev / paper stress: apply a loss to live equity then re-check. */
+export async function fetchGuardianEvents(userId: string, limit = 10) {
+  const supabase = assertSupabase();
+  const { data, error } = await supabase
+    .from('guardian_events')
+    .select('*')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function runGuardianCheck(userId: string): Promise<GuardianState> {
+  return ensureGuardianState(userId);
+}
+
 export async function simulateDrawdownHit(
   userId: string,
   lossGbp: number,
@@ -144,45 +93,35 @@ export async function simulateDrawdownHit(
     .from('finance_dishes')
     .update({ live_gbp: next, updated_at: new Date().toISOString() })
     .eq('user_id', userId);
-  return runGuardianCheck(userId);
+  return ensureGuardianState(userId);
 }
 
 export async function resetGuardianProtected(
   userId: string,
 ): Promise<GuardianState> {
   const supabase = assertSupabase();
-  const dish = await ensureFinanceDish(userId);
-  // Restore a paper live desk if emptied by tap-out
-  const live =
-    Number(dish.live_gbp) > 0 ? Number(dish.live_gbp) : 35;
   await supabase
-    .from('finance_dishes')
-    .update({
-      live_gbp: live,
-      safety_gbp: 10,
-      updated_at: new Date().toISOString(),
-    })
+    .from('guardian_settings')
+    .update({ armed: true, updated_at: new Date().toISOString() })
     .eq('user_id', userId);
+  return ensureGuardianState(userId);
+}
 
-  const { data, error } = await supabase
-    .from('guardian_states')
-    .upsert(
-      {
-        user_id: userId,
-        status: 'protected',
-        peak_equity_gbp: live,
-        equity_gbp: live,
-        drawdown_pct: 0,
-        vault_gbp: 10,
-        locked_at: null,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'user_id' },
-    )
-    .select('*')
-    .single();
-  if (error) throw error;
-  return data as GuardianState;
+/** Kill-switch via VPS API (member token), not memory. */
+export async function triggerKillSwitchMember(): Promise<void> {
+  const base = env.apiBaseUrl.replace(/\/$/, '');
+  const token = readMemberToken();
+  if (!token) throw new Error('Member session required for kill-switch');
+  const r = await fetch(`${base}/api/station/kill-switch`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!r.ok) throw new Error('kill_switch_failed');
+}
+
+export function computeDrawdown(peak: number, equity: number): number {
+  if (peak <= 0) return 0;
+  return Number(Math.max(0, ((peak - equity) / peak) * 100).toFixed(2));
 }
 
 export function riskLabel(profile: Profile | null, state: GuardianState | null) {
