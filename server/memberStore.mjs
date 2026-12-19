@@ -1,0 +1,163 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DATA_DIR = process.env.TRADEFLOW_DATA_DIR || path.join(__dirname, '..', 'data');
+const STORE_PATH = path.join(DATA_DIR, 'members.json');
+
+const SALT = process.env.TRADEFLOW_MEMBER_SALT || 'tradflow-member-v1';
+
+function ensureStore() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+  if (!fs.existsSync(STORE_PATH)) {
+    fs.writeFileSync(STORE_PATH, JSON.stringify({ users: {} }, null, 2));
+  }
+}
+
+function readStore() {
+  ensureStore();
+  return JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
+}
+
+function writeStore(data) {
+  ensureStore();
+  fs.writeFileSync(STORE_PATH, JSON.stringify(data, null, 2));
+}
+
+function hashPassword(password, email) {
+  return crypto.scryptSync(password, `${SALT}:${email.toLowerCase()}`, 64).toString('base64url');
+}
+
+function memberSecret(email) {
+  return `${process.env.TRADEFLOW_CAPTAIN_PASSWORD || 'tradflow'}:${email.toLowerCase()}`;
+}
+
+export function issueMemberToken(email) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      exp: Date.now() + 24 * 60 * 60 * 1000,
+      role: 'member',
+      email: email.toLowerCase(),
+    }),
+    'utf8',
+  ).toString('base64url');
+  const sig = crypto
+    .createHmac('sha256', memberSecret(email))
+    .update(payload)
+    .digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifyMemberToken(token) {
+  if (typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payload, sig] = parts;
+  let body;
+  try {
+    body = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (body.role !== 'member' || !body.email || Date.now() >= body.exp) return null;
+  const expected = crypto
+    .createHmac('sha256', memberSecret(body.email))
+    .update(payload)
+    .digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  return body.email;
+}
+
+export function registerMember(email, password, displayName) {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized.includes('@')) {
+    return { ok: false, error: 'invalid_email' };
+  }
+  if (!password || password.length < 8) {
+    return { ok: false, error: 'password_too_short' };
+  }
+  const store = readStore();
+  if (store.users[normalized]) {
+    return { ok: false, error: 'already_registered' };
+  }
+  store.users[normalized] = {
+    email: normalized,
+    passwordHash: hashPassword(password, normalized),
+    displayName: displayName || normalized.split('@')[0],
+    onboardingComplete: false,
+    createdAt: new Date().toISOString(),
+  };
+  writeStore(store);
+  return { ok: true, token: issueMemberToken(normalized) };
+}
+
+export function loginMember(email, password) {
+  const normalized = email.trim().toLowerCase();
+  const store = readStore();
+  const user = store.users[normalized];
+  if (!user) {
+    return { ok: false, error: 'invalid_credentials' };
+  }
+  const hash = hashPassword(password, normalized);
+  const a = Buffer.from(hash);
+  const b = Buffer.from(user.passwordHash);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    return { ok: false, error: 'invalid_credentials' };
+  }
+  return { ok: true, token: issueMemberToken(normalized) };
+}
+
+export function upsertMemberFromEnv() {
+  const email = process.env.TRADEFLOW_MEMBER_EMAIL?.trim().toLowerCase();
+  const password = process.env.TRADEFLOW_MEMBER_PASSWORD;
+  if (!email || !password) return;
+  const store = readStore();
+  store.users[email] = {
+    email,
+    passwordHash: hashPassword(password, email),
+    displayName: process.env.TRADEFLOW_MEMBER_NAME || email.split('@')[0],
+    onboardingComplete: false,
+    createdAt: store.users[email]?.createdAt || new Date().toISOString(),
+  };
+  writeStore(store);
+}
+
+export function getMemberProfile(email) {
+  const store = readStore();
+  return store.users[email.toLowerCase()] || null;
+}
+
+export function saveMemberOnboarding(email, input) {
+  const normalized = email.toLowerCase();
+  const store = readStore();
+  const user = store.users[normalized];
+  if (!user) return { ok: false, error: 'not_found' };
+  user.displayName = input.displayName ?? user.displayName;
+  user.riskProfile = input.riskProfile;
+  user.riskPct = input.riskPct;
+  user.experienceLevel = input.experienceLevel;
+  user.exchangeMode = input.exchangeMode;
+  user.onboardingComplete = true;
+  user.updatedAt = new Date().toISOString();
+  store.users[normalized] = user;
+  writeStore(store);
+  return { ok: true, profile: publicProfile(user) };
+}
+
+export function publicProfile(user) {
+  return {
+    id: user.email,
+    email: user.email,
+    display_name: user.displayName,
+    risk_profile: user.riskProfile ?? null,
+    risk_pct: user.riskPct ?? null,
+    experience_level: user.experienceLevel ?? null,
+    exchange_mode: user.exchangeMode ?? null,
+    onboarding_complete: Boolean(user.onboardingComplete),
+  };
+}

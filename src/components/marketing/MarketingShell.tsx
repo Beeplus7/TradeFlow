@@ -156,6 +156,11 @@ function MarketingFooter({ pad }: { pad: number }) {
               <Text style={styles.footerLink}>Score Card</Text>
             </Pressable>
           </Link>
+          <Link href="/" asChild>
+            <Pressable>
+              <Text style={styles.footerLink}>Marketing home</Text>
+            </Pressable>
+          </Link>
           <Link href="/legal" asChild>
             <Pressable>
               <Text style={styles.footerLink}>Legal</Text>

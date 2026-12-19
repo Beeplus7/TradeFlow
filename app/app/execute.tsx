@@ -142,6 +142,12 @@ export default function ExecuteScreen() {
       <Text style={styles.sub}>
         Paper executor · £7/day hard cap · slippage guard · Gate 5 greens
       </Text>
+      <Pressable
+        style={styles.stationBtn}
+        onPress={() => router.push('/app/station')}
+      >
+        <Text style={styles.stationBtnText}>Open Command Center → Station</Text>
+      </Pressable>
 
       {locked ? (
         <View style={styles.lockBox}>
@@ -297,6 +303,21 @@ const styles = StyleSheet.create({
     backgroundColor: colors.background,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  stationBtn: {
+    marginTop: 14,
+    alignSelf: 'flex-start',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: colors.gold,
+    backgroundColor: colors.navyDeep,
+  },
+  stationBtnText: {
+    fontFamily: 'Inter_600SemiBold',
+    fontSize: 13,
+    color: colors.goldLight,
   },
   kicker: {
     fontFamily: 'JetBrainsMono_400Regular',

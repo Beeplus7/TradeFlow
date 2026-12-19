@@ -142,3 +142,41 @@ export function moduleStatus(
   if (href === '/app/uprm') return 'live';
   return 'ready';
 }
+
+/** Short UPRM notification bullets for the production dashboard desk. */
+export function buildTimelineNotifications(input: {
+  goScore: number | null;
+  monDone: boolean;
+  chainDone: number;
+  guardian: 'protected' | 'triggered' | null;
+  timeline: { event_key: string }[];
+}): string[] {
+  const lines: string[] = [];
+  if (input.goScore != null) {
+    const go = input.goScore >= GO_THRESHOLD ? 'GO' : 'NO-GO';
+    lines.push(
+      `Mon Assessment ${input.goScore}% ${go}${input.monDone ? ' completed' : ''}`,
+    );
+  }
+  if (input.chainDone >= 2) {
+    lines.push('Tue EliteFlow · Commonwealth desk active');
+  }
+  if (input.chainDone >= 3) {
+    lines.push('Wed Simulator · £5 fake discipline proof');
+  }
+  if (input.guardian === 'triggered') {
+    lines.push('Guardian tap-out · shield holding £35 live');
+  } else if (input.guardian === 'protected') {
+    lines.push('Guardian 8/15/25 · protected green');
+  }
+  for (const e of input.timeline.slice(0, 3)) {
+    const key = e.event_key.replace(/_/g, ' ');
+    if (!lines.some((l) => l.toLowerCase().includes(key.slice(0, 12)))) {
+      lines.push(key);
+    }
+  }
+  if (lines.length === 0) {
+    lines.push('Run Assessment → unlock the Mon–Fri Heart');
+  }
+  return lines.slice(0, 5);
+}

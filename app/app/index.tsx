@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Redirect, useFocusEffect, useRouter } from 'expo-router';
 import {
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -18,6 +19,7 @@ import { ensureGuardianState } from '../../src/lib/os/guardian';
 import { fetchProfile } from '../../src/lib/os/profile';
 import {
   buildHealthTiles,
+  buildTimelineNotifications,
   companionLine,
   flowProgress,
   moduleStatus,
@@ -53,6 +55,7 @@ const CORE_HREFS = new Set([
   '/app/journey',
   '/app/simulator',
   '/app/execute',
+  '/app/station',
   '/app/guardian',
   '/app/legacy',
   '/app/uprm',
@@ -130,7 +133,7 @@ export default function DashboardScreen() {
     }, [user]),
   );
 
-  if (loading || (user && busy && !dash)) {
+  if (loading) {
     return (
       <View style={styles.boot}>
         <ActivityIndicator color={colors.gold} />
@@ -140,6 +143,18 @@ export default function DashboardScreen() {
 
   if (!user) {
     return <Redirect href="/app/login" />;
+  }
+
+  if (Platform.OS === 'web') {
+    return <Redirect href="/dashboard-preview" />;
+  }
+
+  if (busy && !dash) {
+    return (
+      <View style={styles.boot}>
+        <ActivityIndicator color={colors.gold} />
+      </View>
+    );
   }
 
   const chainDone = doneCount(dash?.journey ?? null);
@@ -190,10 +205,10 @@ export default function DashboardScreen() {
   };
 
   const coreMods = OS_ROUTES.filter(
-    (r) => r.href !== '/app' && CORE_HREFS.has(r.href),
+    (r) => r.href !== '/dashboard-preview' && CORE_HREFS.has(r.href),
   );
   const moreMods = OS_ROUTES.filter(
-    (r) => r.href !== '/app' && !CORE_HREFS.has(r.href),
+    (r) => r.href !== '/dashboard-preview' && !CORE_HREFS.has(r.href),
   );
 
   const goLabel =
@@ -201,13 +216,37 @@ export default function DashboardScreen() {
       ? `${dash.goScore}% ${dash.goScore >= GO_THRESHOLD ? 'GO' : 'NO-GO'}`
       : 'NOT RUN';
 
+  const notifications = buildTimelineNotifications({
+    goScore: dash?.goScore ?? null,
+    monDone: Boolean(dash?.monDone),
+    chainDone,
+    guardian: dash?.guardian ?? null,
+    timeline: dash?.timeline ?? [],
+  });
+
   return (
     <ScreenFrame maxWidth={1120}>
-      <View style={styles.topBar}>
-        <Text style={styles.logo}>
-          TRADE FLOW <Text style={styles.logoGold}>£50 IN SMILE OUT</Text>
-        </Text>
+      <View style={styles.prodHeader}>
+        <View style={styles.prodBrandRow}>
+          <View style={styles.tfMark}>
+            <Text style={styles.tfMarkText}>TF</Text>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.prodTitle}>TRADEFLOW OS</Text>
+            <Text style={styles.prodSub}>
+              Production dashboard · Plug & Play · Navy is the vault · Gold is the
+              key
+            </Text>
+          </View>
+          <Text style={styles.prodLocale}>OLDHAM ENGLAND</Text>
+        </View>
         <View style={styles.topActions}>
+          <Pressable
+            style={styles.iconBtn}
+            onPress={() => router.push('/dashboard-preview' as any)}
+          >
+            <Text style={styles.iconBtnText}>Artifact</Text>
+          </Pressable>
           <Pressable
             style={styles.iconBtn}
             onPress={() => router.push('/app/settings')}
@@ -220,7 +259,7 @@ export default function DashboardScreen() {
         </View>
       </View>
 
-      <Text style={styles.kicker}>UPRM HOME · PRODUCTION DESK</Text>
+      <Text style={styles.kicker}>UPRM HOME · LIVE WIRING · WELCOME BACK</Text>
       <Text style={styles.title}>
         Welcome back, <Text style={styles.titleGold}>{name}</Text>
       </Text>
@@ -239,6 +278,15 @@ export default function DashboardScreen() {
           </Text>
           <Text style={styles.companionCopy}>{companion}</Text>
         </View>
+      </View>
+
+      <View style={styles.notifyCard}>
+        <Text style={styles.notifyTitle}>UPRM TIMELINE NOTIFICATIONS</Text>
+        {notifications.map((line) => (
+          <Text key={line} style={styles.notifyLine}>
+            • {line}
+          </Text>
+        ))}
       </View>
 
       <View style={styles.heroGrid}>
@@ -315,6 +363,9 @@ export default function DashboardScreen() {
           </Text>
           <Pressable onPress={() => router.push('/app/execute')}>
             <Text style={styles.deskLink}>Open Execution →</Text>
+          </Pressable>
+          <Pressable onPress={() => router.push('/app/station')}>
+            <Text style={styles.deskLink}>Command Center / Station →</Text>
           </Pressable>
         </View>
       </View>
@@ -459,21 +510,77 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  prodHeader: {
     marginBottom: 18,
     gap: 12,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border,
   },
-  logo: {
+  prodBrandRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    flexWrap: 'wrap',
+  },
+  tfMark: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    backgroundColor: colors.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tfMarkText: {
+    fontFamily: 'Montserrat_800ExtraBold',
+    color: colors.navy,
+    fontSize: 16,
+  },
+  prodTitle: {
     fontFamily: 'Montserrat_800ExtraBold',
     color: colors.white,
-    fontSize: 14,
-    letterSpacing: 1,
+    fontSize: 13,
+    letterSpacing: 2,
   },
-  logoGold: { color: colors.gold, fontSize: 11 },
-  topActions: { flexDirection: 'row', gap: 8 },
+  prodSub: {
+    marginTop: 4,
+    fontFamily: 'Inter_400Regular',
+    color: colors.textMuted,
+    fontSize: 12,
+    lineHeight: 18,
+    maxWidth: 520,
+  },
+  prodLocale: {
+    fontFamily: 'JetBrainsMono_400Regular',
+    fontSize: 10,
+    letterSpacing: 1.6,
+    color: colors.goldLight,
+    marginTop: 4,
+  },
+  topActions: { flexDirection: 'row', gap: 8, flexWrap: 'wrap' },
+  notifyCard: {
+    marginTop: 14,
+    marginBottom: 6,
+    padding: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(212,175,55,0.22)',
+    backgroundColor: 'rgba(6,14,31,0.55)',
+    gap: 6,
+  },
+  notifyTitle: {
+    fontFamily: 'JetBrainsMono_400Regular',
+    fontSize: 10,
+    letterSpacing: 1.6,
+    color: colors.gold,
+    marginBottom: 4,
+  },
+  notifyLine: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 13,
+    lineHeight: 20,
+    color: colors.textMuted,
+  },
   iconBtn: {
     paddingHorizontal: 12,
     paddingVertical: 10,

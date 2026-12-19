@@ -43,7 +43,9 @@ export default function AdminNudges() {
         return;
       }
       setBoot(true);
-      reload(user.id).finally(() => setBoot(false));
+      reload(user.id)
+        .catch(() => setNudges([]))
+        .finally(() => setBoot(false));
     }, [user, reload]),
   );
 

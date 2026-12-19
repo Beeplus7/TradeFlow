@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import {
   ActivityIndicator,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -101,7 +102,14 @@ export default function UprmScreen() {
         ))
       )}
 
-      <Pressable style={styles.btn} onPress={() => router.push('/app')}>
+      <Pressable
+        style={styles.btn}
+        onPress={() =>
+          router.push(
+            (Platform.OS === 'web' ? '/dashboard-preview' : '/app') as any,
+          )
+        }
+      >
         <Text style={styles.btnText}>Back to UPRM Home →</Text>
       </Pressable>
       <Pressable

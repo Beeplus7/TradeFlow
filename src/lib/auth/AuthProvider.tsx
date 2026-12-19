@@ -12,6 +12,29 @@ import * as WebBrowser from 'expo-web-browser';
 import type { Session, User } from '@supabase/supabase-js';
 import { getSupabase } from '../supabase';
 import { env, isGoogleAuthConfigured, isSupabaseConfigured } from '../../config/env';
+import {
+  captainDeskSession,
+  loginCaptainOnServer,
+  readCaptainDeskFlag,
+  readCaptainToken,
+  verifyCaptainToken,
+  writeCaptainDeskFlag,
+} from './captainDesk';
+import {
+  isLocalDeskHost,
+  localDeskSession,
+  readLocalDeskFlag,
+  writeLocalDeskFlag,
+} from './localDesk';
+import {
+  loginMemberOnServer,
+  memberDeskSession,
+  readMemberDeskFlag,
+  readMemberToken,
+  registerMemberOnServer,
+  verifyMemberToken,
+  writeMemberDeskFlag,
+} from './memberDesk';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -20,7 +43,20 @@ type AuthContextValue = {
   user: User | null;
   loading: boolean;
   configured: boolean;
+  localDesk: boolean;
+  captainDesk: boolean;
+  memberDesk: boolean;
   signInWithGoogle: () => Promise<{ error?: string }>;
+  signInWithEmail: (
+    email: string,
+    password: string,
+  ) => Promise<{ error?: string }>;
+  signUpWithEmail: (
+    email: string,
+    password: string,
+  ) => Promise<{ error?: string; needsOnboarding?: boolean }>;
+  signInLocalDesk: () => Promise<{ error?: string }>;
+  signInCaptain: (password: string) => Promise<{ error?: string }>;
   signOut: () => Promise<void>;
 };
 
@@ -37,24 +73,87 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const configured = isSupabaseConfigured() && isGoogleAuthConfigured();
+  const localDesk =
+    Boolean(session?.access_token === 'local-desk') && isLocalDeskHost();
+  const captainDesk = Boolean(session?.access_token === 'captain-desk');
+  const memberDesk = Boolean(session?.access_token === 'member-desk');
+
+  const restoreDeskSession = async (): Promise<Session | null> => {
+    if (readLocalDeskFlag() && isLocalDeskHost()) {
+      return localDeskSession();
+    }
+    if (readMemberDeskFlag()) {
+      const token = readMemberToken();
+      const email = token ? await verifyMemberToken(token) : null;
+      if (email) {
+        return memberDeskSession(email);
+      }
+      writeMemberDeskFlag(false);
+    }
+    if (readCaptainDeskFlag()) {
+      const token = readCaptainToken();
+      if (token && (await verifyCaptainToken(token))) {
+        return captainDeskSession();
+      }
+      writeCaptainDeskFlag(false);
+    }
+    return null;
+  };
 
   useEffect(() => {
-    const supabase = getSupabase();
-    if (!supabase) {
-      setLoading(false);
-      return;
-    }
+    let cancelled = false;
+    let unsubscribe: (() => void) | undefined;
 
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
-      setLoading(false);
-    });
+    void (async () => {
+      const supabase = getSupabase();
+      if (!supabase) {
+        const desk = await restoreDeskSession();
+        if (!cancelled) {
+          setSession(desk);
+          setLoading(false);
+        }
+        return;
+      }
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
-      setSession(next);
-    });
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (cancelled) return;
+        if (data.session) {
+          writeLocalDeskFlag(false);
+          writeCaptainDeskFlag(false);
+          writeMemberDeskFlag(false);
+          setSession(data.session);
+        } else {
+          const desk = await restoreDeskSession();
+          setSession(desk);
+        }
+      } catch {
+        if (!cancelled) {
+          const desk = await restoreDeskSession();
+          setSession(desk);
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
 
-    return () => sub.subscription.unsubscribe();
+      const { data: sub } = supabase.auth.onAuthStateChange((_event, next) => {
+        if (next) {
+          writeLocalDeskFlag(false);
+          writeCaptainDeskFlag(false);
+          writeMemberDeskFlag(false);
+          setSession(next);
+          return;
+        }
+        void restoreDeskSession().then((desk) => setSession(desk));
+      });
+
+      unsubscribe = () => sub.subscription.unsubscribe();
+    })();
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
   }, []);
 
   const signInWithGoogle = useCallback(async () => {
@@ -95,11 +194,103 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return {};
   }, []);
 
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
+    writeLocalDeskFlag(false);
+    writeCaptainDeskFlag(false);
+    writeMemberDeskFlag(false);
+
+    const supabase = getSupabase();
+    if (supabase) {
+      const { error } = await supabase.auth.signInWithPassword({
+        email: email.trim(),
+        password,
+      });
+      if (!error) {
+        return {};
+      }
+    }
+
+    const member = await loginMemberOnServer(email, password);
+    if (!member.ok) {
+      return {
+        error:
+          member.error === 'invalid_credentials'
+            ? 'Invalid email or password'
+            : member.error,
+      };
+    }
+    writeMemberDeskFlag(true, member.token);
+    setSession(memberDeskSession(member.email));
+    return {};
+  }, []);
+
+  const signUpWithEmail = useCallback(async (email: string, password: string) => {
+    writeLocalDeskFlag(false);
+    writeCaptainDeskFlag(false);
+    writeMemberDeskFlag(false);
+
+    const supabase = getSupabase();
+    if (supabase) {
+      const { data, error } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          data: { full_name: email.trim().split('@')[0] },
+          emailRedirectTo:
+            Platform.OS === 'web' && typeof window !== 'undefined'
+              ? `${window.location.origin}/app/onboarding`
+              : undefined,
+        },
+      });
+      if (!error && data.session) {
+        return { needsOnboarding: true };
+      }
+    }
+
+    let member = await registerMemberOnServer(email, password);
+    if (!member.ok && member.error === 'already_registered') {
+      member = await loginMemberOnServer(email, password);
+    }
+    if (!member.ok) {
+      return { error: member.error };
+    }
+    writeMemberDeskFlag(true, member.token);
+    setSession(memberDeskSession(member.email));
+    return { needsOnboarding: true };
+  }, []);
+
+  const signInLocalDesk = useCallback(async () => {
+    if (!isLocalDeskHost()) {
+      return { error: 'Local desk is only available on localhost' };
+    }
+    writeCaptainDeskFlag(false);
+    writeMemberDeskFlag(false);
+    writeLocalDeskFlag(true);
+    setSession(localDeskSession());
+    return {};
+  }, []);
+
+  const signInCaptain = useCallback(async (password: string) => {
+    const result = await loginCaptainOnServer(password);
+    if (!result.ok) {
+      return { error: result.error };
+    }
+    writeLocalDeskFlag(false);
+    writeMemberDeskFlag(false);
+    writeCaptainDeskFlag(true, result.token);
+    setSession(captainDeskSession());
+    return {};
+  }, []);
+
   const signOut = useCallback(async () => {
+    writeLocalDeskFlag(false);
+    writeCaptainDeskFlag(false);
+    writeMemberDeskFlag(false);
     const supabase = getSupabase();
     if (supabase) {
       await supabase.auth.signOut();
     }
+    setSession(null);
   }, []);
 
   const value = useMemo(
@@ -108,10 +299,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: session?.user ?? null,
       loading,
       configured,
+      localDesk,
+      captainDesk,
+      memberDesk,
       signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      signInLocalDesk,
+      signInCaptain,
       signOut,
     }),
-    [session, loading, configured, signInWithGoogle, signOut],
+    [
+      session,
+      loading,
+      configured,
+      localDesk,
+      captainDesk,
+      memberDesk,
+      signInWithGoogle,
+      signInWithEmail,
+      signUpWithEmail,
+      signInLocalDesk,
+      signInCaptain,
+      signOut,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

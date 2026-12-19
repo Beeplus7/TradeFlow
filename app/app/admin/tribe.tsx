@@ -20,6 +20,7 @@ export default function AdminTribe() {
       setBoot(true);
       fetchElites(user.id)
         .then((e) => setCount(e.length))
+        .catch(() => setCount(0))
         .finally(() => setBoot(false));
     }, [user]),
   );

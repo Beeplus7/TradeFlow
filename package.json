@@ -37,6 +37,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web --port 8081",
+    "build:station": "cd station && npm install && npm run build",
+    "build:uprm-dashboard": "cd uprm-dashboard && npm install && npm run build",
     "export:web": "expo export -p web",
     "start:web": "node server/web.mjs",
     "start:api": "node server/api.mjs",

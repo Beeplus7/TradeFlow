@@ -1,17 +1,27 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { ScreenFrame } from '../../../src/components/layout/ScreenFrame';
+import { useAuth } from '../../../src/lib/auth/AuthProvider';
 import { ADMIN_ROUTES } from '../../../src/navigation/routes';
 import { colors } from '../../../src/theme/colors';
 
 export default function AdminHome() {
   const router = useRouter();
+  const { localDesk, captainDesk } = useAuth();
   return (
     <ScreenFrame maxWidth={720}>
-      <Text style={styles.kicker}>ADMIN</Text>
+      <Text style={styles.kicker}>
+        {localDesk
+          ? 'ADMIN · LOCAL DESK · NO VPS'
+          : captainDesk
+            ? 'ADMIN · CAPTAIN · VPS'
+            : 'ADMIN'}
+      </Text>
       <Text style={styles.title}>Control desk</Text>
       <Text style={styles.sub}>
-        Tribe · elites · nudges · billing · support — paper ops until Stripe/VPS.
+        {localDesk
+          ? 'Running on localhost. Live Stripe, Eyes Boat, and VPS workers are off — paper ops only.'
+          : 'Tribe · elites · nudges · billing · support — paper ops until Stripe/VPS.'}
       </Text>
       <View style={styles.list}>
         {ADMIN_ROUTES.filter((r) => r.href !== '/app/admin').map((r) => (

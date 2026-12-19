@@ -31,6 +31,12 @@ elif command -v sshpass >/dev/null && [[ -n "${VPS_INITIAL_PASSWORD:-}" ]]; then
   RSYNC_SSH="sshpass -e ssh -p $VPS_SSH_PORT -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new"
 fi
 
+echo "==> Build trading station (TIKCAST-style floater)"
+npm run build:station
+
+echo "==> Build UPRM dashboard (main home)"
+npm run build:uprm-dashboard
+
 echo "==> Export web"
 npm run export:web
 

@@ -24,6 +24,10 @@ export default function AdminBilling() {
           setPlan(b.plan);
           setStatus(b.status);
         })
+        .catch(() => {
+          setPlan('paper');
+          setStatus('local');
+        })
         .finally(() => setBoot(false));
     }, [user]),
   );

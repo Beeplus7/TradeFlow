@@ -52,6 +52,8 @@ export default function RootLayout() {
         <Stack.Screen name="assessment-demo" />
         <Stack.Screen name="scorecard" />
         <Stack.Screen name="readiness" />
+        <Stack.Screen name="marketing-suite" />
+        <Stack.Screen name="dashboard-preview" />
         <Stack.Screen name="app" options={{ headerShown: false }} />
       </Stack>
     </AuthProvider>

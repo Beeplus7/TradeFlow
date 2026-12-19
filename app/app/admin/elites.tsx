@@ -28,6 +28,10 @@ export default function AdminElites() {
               : rows.reduce((s, r) => s + Number(r.score), 0) / rows.length;
           setAvg(Math.round(a));
         })
+        .catch(() => {
+          setScans(0);
+          setAvg(0);
+        })
         .finally(() => setBoot(false));
     }, [user]),
   );

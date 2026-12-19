@@ -1,6 +1,6 @@
 /** TradFlow OS routes — under /app (marketing owns public root) */
 export const OS_ROUTES = [
-  { href: '/app', title: 'Dashboard', subtitle: 'UPRM Home' },
+  { href: '/dashboard-preview', title: 'Dashboard', subtitle: 'UPRM Home' },
   { href: '/app/onboarding', title: 'Onboarding', subtitle: 'Risk + keys' },
   { href: '/app/assessment', title: 'Assessment', subtitle: '68% GO' },
   { href: '/app/finance', title: 'Finance', subtitle: '£50 dish' },
@@ -10,6 +10,7 @@ export const OS_ROUTES = [
   { href: '/app/commonwealth', title: 'Commonwealth', subtitle: 'EliteFlow' },
   { href: '/app/intelligence', title: 'Intelligence', subtitle: '100 wallets' },
   { href: '/app/execute', title: 'Execute', subtitle: '£7/day' },
+  { href: '/app/station', title: 'Station', subtitle: 'Floater + bots' },
   { href: '/app/discipline', title: 'Discipline', subtitle: 'Tilt lock' },
   { href: '/app/guardian', title: 'Guardian', subtitle: '8 / 15 / 25' },
   { href: '/app/legacy', title: 'Legacy', subtitle: '40/30/20/10' },
