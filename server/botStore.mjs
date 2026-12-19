@@ -103,9 +103,8 @@ export function getStationStatus(email) {
 
 export function goLive(email) {
   const desk = getMemberDesk(email);
-  if (desk.station.killed) {
-    return { ok: false, error: 'kill_switch_active', code: 409 };
-  }
+  desk.station.killed = false;
+  desk.station.kill_switch_at = null;
   desk.station.live = true;
   desk.station.go_live_at = new Date().toISOString();
   desk.station.updated_at = desk.station.go_live_at;
