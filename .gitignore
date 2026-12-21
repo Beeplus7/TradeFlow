@@ -36,6 +36,10 @@ yarn-error.*
 .env*.local
 !.env.example
 
+# manual DB dumps (never commit)
+backups/
+*.dump
+
 # typescript
 *.tsbuildinfo
 

@@ -81,14 +81,15 @@ const PHASES: Phase[] = [
   },
   {
     title: 'F · Production gates (honest)',
-    pct: 58,
+    pct: 82,
     items: [
       { id: 'cap-schema', label: 'Captain + TFC schema', pct: 100, status: 'DONE', note: 'captain_schema READY when migration applied' },
       { id: 'cap-api', label: 'Captain / UPRM → member APIs', pct: 95, status: 'DONE', note: 'Member Bearer · artifact POST /actions → 410 JSON' },
-      { id: 'sec-rot', label: 'Security key rotation', pct: 0, status: 'BLOCKED', note: 'Rotate Supabase secret after chat exposure' },
-      { id: 'backup', label: 'Backup / PITR gate', pct: 0, status: 'BLOCKED', note: 'Documented backup before live billing' },
+      { id: 'sec-rot', label: 'Security key rotation', pct: 100, status: 'DONE', note: 'Old key 401 · gate PASS on VPS' },
+      { id: 'backup', label: 'Backup / PITR gate', pct: 100, status: 'DONE', note: 'Manual dump + isolated restore proof 2026-12-21' },
       { id: 'oauth-pub', label: 'Google OAuth production', pct: 40, status: 'WIP', note: 'Testing audience — add test users' },
       { id: 'stripe-live', label: 'Stripe live mode', pct: 0, status: 'TODO', note: 'Test mode only on tradflow.online' },
+      { id: 'tfc-wallet', label: 'TFC wallet + packs (test)', pct: 95, status: 'DONE', note: 'Captain wallet · /api/tfc/* · Stripe test packs £10–£50' },
     ],
   },
   {

@@ -36,8 +36,9 @@ export function useMemberToken(): string | null {
     window.addEventListener('storage', onStorage);
     window.parent?.postMessage({ type: 'tradeflow_captain_ready' }, window.location.origin);
 
-    const poll = window.setInterval(() => apply(readToken()), 500);
-    const stop = window.setTimeout(() => window.clearInterval(poll), 12_000);
+    // Poll longer — E2E and late parent postMessage can arrive after first paint.
+    const poll = window.setInterval(() => apply(readToken()), 400);
+    const stop = window.setTimeout(() => window.clearInterval(poll), 30_000);
 
     return () => {
       window.removeEventListener('message', onMsg);

@@ -79,7 +79,21 @@ if ! grep -q '^NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=' "$TMP_ENV"; then
   if [[ -n "$k" ]]; then echo "NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$k" >> "$TMP_ENV"; fi
 fi
 echo "NODE_ENV=production" >> "$TMP_ENV"
-"${SSH_BASE[@]}" "${VPS_USER}@${VPS_HOST}" "cat > '$VPS_DEPLOY_PATH/.env.production'" < "$TMP_ENV"
+# Preserve VPS-only gate proof lines if local .env omitted them (rsync --delete
+# already wiped historic .env.production.bak* — never rely on those alone).
+REMOTE_GATES="$("${SSH_BASE[@]}" "${VPS_USER}@${VPS_HOST}" \
+  "grep -E '^TRADEFLOW_GATE_' '$VPS_DEPLOY_PATH/.env.production' 2>/dev/null || true" || true)"
+if [[ -n "$REMOTE_GATES" ]]; then
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    key="${line%%=*}"
+    if ! grep -q "^${key}=" "$TMP_ENV"; then
+      echo "$line" >> "$TMP_ENV"
+    fi
+  done <<< "$REMOTE_GATES"
+fi
+"${SSH_BASE[@]}" "${VPS_USER}@${VPS_HOST}" \
+  "cp -a '$VPS_DEPLOY_PATH/.env.production' '$VPS_DEPLOY_PATH/.env.production.bak-pre-deploy-\$(date -u +%Y%m%d-%H%M%S)' 2>/dev/null || true; cat > '$VPS_DEPLOY_PATH/.env.production'" < "$TMP_ENV"
 rm -f "$TMP_ENV"
 
 echo "==> Install + restart PM2"

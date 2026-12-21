@@ -37,5 +37,5 @@ jobs:
             -H 'content-type: application/json' -d '{}')
           echo "actions_post $code"
           test "$code" = "410"
-          rg -q 'artifact_actions_removed' /tmp/actions.json
+          grep -q 'artifact_actions_removed' /tmp/actions.json
           echo PASS post_deploy_smoke

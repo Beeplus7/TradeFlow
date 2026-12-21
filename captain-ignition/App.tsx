@@ -101,11 +101,15 @@ export default function App() {
   const [journeyId, setJourneyId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const autoIgniteDone = useRef(false);
+  const journeyIdRef = useRef<string | null>(null);
+  const stepRef = useRef<Step>("idle");
 
   const [available, setAvailable] = useState(0);
   const [held, setHeld] = useState<Held>({ simulator: 0, journey: 0, safety: 0 });
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [step, setStep] = useState<Step>("idle");
+  journeyIdRef.current = journeyId;
+  stepRef.current = step;
   const [answers, setAnswers] = useState<Answers>({ market: "", amount: 50, target: 20, guardian: 15 });
   const [holdsPlaced, setHoldsPlaced] = useState(false);
   const [fleetDone, setFleetDone] = useState(0);
@@ -171,7 +175,8 @@ export default function App() {
       ]);
       applyWallet(wallet);
       if (ctx.journey) hydrateJourney(ctx.journey);
-      else {
+      else if (!journeyIdRef.current && stepRef.current === "idle") {
+        // Avoid racing an in-flight FIRE/ignite that already advanced the wizard.
         setStep("idle");
         setJourneyId(null);
       }

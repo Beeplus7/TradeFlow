@@ -649,7 +649,15 @@ export default function AnalyticalView({ desk, production }: Props) {
               <button onClick={killSwitch} className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#8E1F1F] px-4 py-2 text-xs font-extrabold tracking-wide text-white hover:bg-[#B02828]">
                 <OctagonX size={14} /> KILL-SWITCH
               </button>
-              <span className="rounded-full border border-[var(--line)] bg-white/5 px-3 py-1.5 text-center text-xs font-bold">TFC balance <b className="text-[var(--gold2)]">{tfc.toFixed(0)} TFC</b></span>
+              <OsNavLink
+                path="/app/trade-journey"
+                data-testid="uprm-tfc-wallet-link"
+                className="rounded-full border border-[var(--line)] bg-white/5 px-3 py-1.5 text-center text-xs font-bold text-inherit no-underline hover:border-[var(--gold2)]"
+                title="Open Captain TFC wallet / buy packs"
+              >
+                TFC balance <b className="text-[var(--gold2)]">{tfc.toFixed(0)} TFC</b>
+                <span className="mt-0.5 block text-[10px] font-extrabold tracking-wider text-[var(--muted)]">Buy pack →</span>
+              </OsNavLink>
               <span className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--line)] bg-white/5 px-3 py-1.5 text-xs font-bold">
                 <Shield size={14} className="text-[var(--gold)]" /> Guardian {killed ? "holding fleet" : "armed"}
               </span>
