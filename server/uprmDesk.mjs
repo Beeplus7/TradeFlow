@@ -1,4 +1,6 @@
 import { getServiceSupabase } from './supabaseAdmin.mjs';
+import { captainSchemaReady } from './captainSchema.mjs';
+import { enrichAnalyticalDesk } from './analyticalDesk.mjs';
 
 const DAY_TASKS = {
   mon: 'Assessment GO · ≥68% regime',
@@ -78,7 +80,7 @@ export async function ensureJourneyWeek(userId) {
   return { week: weekRow, days: dayRows };
 }
 
-export async function loadUpRmDesk(userId) {
+export async function loadUpRmDesk(userId, opts = {}) {
   const sb = getServiceSupabase();
   if (!sb) return { ok: false, error: 'supabase_not_configured' };
 
@@ -150,7 +152,21 @@ export async function loadUpRmDesk(userId) {
   const days = journeyPack?.days ?? [];
   const chainDone = days.filter((d) => d.status === 'complete').length;
 
-  return {
+  let captain = null;
+  let tfc = null;
+  if (await captainSchemaReady(sb)) {
+    const [capRes, walletRes] = await Promise.all([
+      sb.from('v_captain_journey_current').select('*').eq('user_id', userId).maybeSingle(),
+      sb.from('v_tfc_wallet').select('*').eq('user_id', userId).maybeSingle(),
+    ]);
+    captain = capRes.data;
+    tfc = walletRes.data;
+  } else {
+    captain = { schema_pending: true, gate: 'backup_before_ddl' };
+    tfc = { schema_pending: true };
+  }
+
+  const core = {
     ok: true,
     profile: profileRes.data,
     welcome: welcomeRes.data ?? [],
@@ -173,7 +189,18 @@ export async function loadUpRmDesk(userId) {
     assessment: assessRes.data,
     legacy: legacyRes.data,
     paper_mode: true,
+    captain,
+    tfc: tfc
+      ? {
+          available_tfc: Number(tfc.available_tfc ?? 0),
+          held_tfc: Number(tfc.held_tfc ?? 0),
+          currency: tfc.currency ?? 'GBP',
+          schema_pending: Boolean(tfc.schema_pending),
+        }
+      : null,
   };
+
+  return enrichAnalyticalDesk(userId, core, opts);
 }
 
 export async function completeJourneyDay(userId, day) {

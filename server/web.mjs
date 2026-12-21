@@ -51,9 +51,27 @@ const server = http.createServer((req, res) => {
     return send(res, 503, 'TradFlow web dist missing. Run: npm run export:web\n');
   }
 
-  const urlPath = req.url || '/';
+  const urlPath = (req.url || '/').split('?')[0];
   if (urlPath === '/healthz' || urlPath === '/api/health') {
     return send(res, 200, JSON.stringify({ ok: true, service: 'tradeflow-web' }), 'application/json');
+  }
+
+  const method = req.method || 'GET';
+  if (
+    method !== 'GET' &&
+    method !== 'HEAD' &&
+    (urlPath.endsWith('/actions') || urlPath.endsWith('/actions/'))
+  ) {
+    return send(
+      res,
+      410,
+      JSON.stringify({
+        ok: false,
+        error: 'artifact_actions_removed',
+        hint: 'Use member Bearer APIs under /api/captain/* and /api/tfc/*',
+      }),
+      'application/json; charset=utf-8',
+    );
   }
 
   let filePath = safeJoin(ROOT, urlPath === '/' ? '/index.html' : urlPath);
