@@ -1,0 +1,51 @@
+# Stripe TFC billing (test mode)
+
+**Canonical webhook:** VPS API only — `POST https://tradflow.online/api/stripe/webhook`  
+**Not canonical for TFC wallet credit:** Supabase Edge `stripe-tradeflow-webhook` (subscription/billing prefs legacy path).
+
+## Stripe Dashboard setup (test mode)
+
+1. **Developers → API keys:** use `sk_test_…` / `pk_test_…` only on VPS (`.env.production`). Never `sk_live_` until legal review.
+2. **Developers → Webhooks → Add endpoint:**
+   - URL: `https://tradflow.online/api/stripe/webhook`
+   - Events: `checkout.session.completed` (TFC packs)
+   - Copy signing secret into VPS env: `STRIPE_WEBHOOK_SECRET` (or `STRIPE_TFC_WEBHOOK_SECRET`)
+3. **Disable or remove** any second endpoint pointing at Supabase Edge for TFC pack checkout, to avoid double delivery.
+
+## TFC pack checkout
+
+- UI: Captain Ignition wallet → pack buttons → `POST /api/tfc/checkout` → Stripe Checkout (test).
+- Metadata on session: `type=tfc_pack`, `user_id`, `tfc_amount`, `pack_gbp`.
+- Success URL returns to TradeFlow OS (see `server/tfcStripe.mjs`).
+
+## Webhook behaviour (VPS)
+
+| Step | Behaviour |
+|------|-----------|
+| Verify signature | `Stripe-Signature` header + `STRIPE_WEBHOOK_SECRET` |
+| Event | `checkout.session.completed` with TFC metadata |
+| Credit | RPC `credit_tfc_purchase` |
+| Idempotency key | `stripe:<event.id>` on `tfc_ledger.idempotency_key` |
+| Replay | Second delivery → HTTP 200 `{ ok: true, duplicate: true }` — no double credit |
+
+## Owner test card flow (test mode)
+
+1. Sign in on https://tradflow.online/app/login (member session).
+2. Open Trade Journey / Captain Ignition (`/app/trade-journey`).
+3. Buy **10 TFC** pack → Stripe test card `4242 4242 4242 4242`, any future expiry, any CVC.
+4. After redirect, confirm:
+   - `GET /api/tfc/wallet` → `available` increased once
+   - `GET /api/uprm/desk` → `tfc.available_tfc` matches wallet
+   - Supabase `tfc_ledger` → one `purchase` row; replay same webhook in Dashboard → still one credit
+
+## Local proof script (no card UI)
+
+```bash
+node server/scripts/tradeflow-tfc-proof.mjs
+```
+
+Requires `SUPABASE_URL`, `SUPABASE_SECRET_KEY`, and optionally `STRIPE_WEBHOOK_SECRET` for signed replay test.
+
+## Edge function deprecation
+
+`supabase/functions/stripe-tradeflow-webhook` handles **subscription** checkout metadata (`plan`, `billing_prefs`). It does **not** call `credit_tfc_purchase`. Keep it only if Stripe subscription webhooks still target Supabase; otherwise disable that endpoint in Stripe and use VPS routes for all TradFlow billing events you still need.

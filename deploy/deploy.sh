@@ -25,14 +25,25 @@ RSYNC_SSH="ssh -p $VPS_SSH_PORT -o StrictHostKeyChecking=accept-new"
 if [[ -n "${VPS_SSH_KEY_PATH:-}" && -f "$VPS_SSH_KEY_PATH" ]]; then
   SSH_BASE+=( -i "$VPS_SSH_KEY_PATH" )
   RSYNC_SSH="ssh -p $VPS_SSH_PORT -i $VPS_SSH_KEY_PATH -o StrictHostKeyChecking=accept-new"
-elif command -v sshpass >/dev/null && [[ -n "${VPS_INITIAL_PASSWORD:-}" ]]; then
+elif [[ -n "${TRADEFLOW_DEPLOY_ALLOW_PASSWORD:-}" && "${TRADEFLOW_DEPLOY_ALLOW_PASSWORD}" == "1" ]] \
+  && command -v sshpass >/dev/null && [[ -n "${VPS_INITIAL_PASSWORD:-}" ]]; then
+  echo "WARN: password SSH only because TRADEFLOW_DEPLOY_ALLOW_PASSWORD=1" >&2
   export SSHPASS="$VPS_INITIAL_PASSWORD"
   SSH_BASE=(sshpass -e ssh -p "$VPS_SSH_PORT" -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new)
   RSYNC_SSH="sshpass -e ssh -p $VPS_SSH_PORT -o PreferredAuthentications=password -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new"
+else
+  echo "BLOCKED: production deploy requires VPS_SSH_KEY_PATH pointing to an existing private key file." >&2
+  echo "  Host: ${VPS_USER}@${VPS_HOST} port ${VPS_SSH_PORT}" >&2
+  echo "  Set VPS_SSH_KEY_PATH in .env and install the matching public key in the VPS authorized_keys." >&2
+  echo "  Password fallback is disabled (set TRADEFLOW_DEPLOY_ALLOW_PASSWORD=1 only for one-off recovery)." >&2
+  exit 2
 fi
 
 echo "==> Build trading station (TIKCAST-style floater)"
 npm run build:station
+
+echo "==> Build Captain Ignition + TFC wallet"
+npm run build:captain-ignition
 
 echo "==> Build UPRM dashboard (main home)"
 npm run build:uprm-dashboard

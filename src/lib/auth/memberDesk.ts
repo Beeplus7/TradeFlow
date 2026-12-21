@@ -5,7 +5,34 @@ const FLAG = 'tradflow_member_desk';
 const TOKEN_KEY = 'tradflow_member_token';
 
 function apiBase(): string {
-  return env.apiBaseUrl.replace(/\/$/, '') || '';
+  const fromEnv = env.apiBaseUrl.replace(/\/$/, '');
+  if (fromEnv) return fromEnv;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return window.location.origin.replace(/\/$/, '');
+  }
+  return '';
+}
+
+/** Wait until member JWT exists (bridge or email login), with retries. */
+export async function waitForMemberDeskToken(
+  attempts = 25,
+  delayMs = 320,
+): Promise<string | null> {
+  for (let i = 0; i < attempts; i += 1) {
+    const existing = readMemberToken();
+    if (existing) return existing;
+    try {
+      await ensureMemberTokenFromSupabase();
+    } catch {
+      /* retry */
+    }
+    const next = readMemberToken();
+    if (next) return next;
+    if (i < attempts - 1) {
+      await new Promise((r) => setTimeout(r, delayMs));
+    }
+  }
+  return readMemberToken();
 }
 
 export function readMemberDeskFlag(): boolean {
@@ -104,6 +131,58 @@ export function loginMemberOnServer(email: string, password: string) {
   return memberAuth('login', email, password);
 }
 
+/** Exchange Supabase access token for TradFlow member desk JWT (UPRM / station APIs). */
+export async function bridgeMemberFromSupabase(
+  supabaseAccessToken: string,
+): Promise<{ ok: true; token: string; email: string } | { ok: false; error: string }> {
+  const base = apiBase();
+  if (!base || !supabaseAccessToken) {
+    return { ok: false, error: 'missing_token' };
+  }
+  try {
+    const res = await fetch(`${base}/api/member/bridge`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${supabaseAccessToken}` },
+    });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      token?: string;
+      email?: string;
+      error?: string;
+    };
+    if (res.status === 404) {
+      return { ok: false, error: 'bridge_not_deployed' };
+    }
+    if (!res.ok || !data.ok || !data.token || !data.email) {
+      return { ok: false, error: data.error ?? 'bridge_failed' };
+    }
+    return { ok: true, token: data.token, email: data.email };
+  } catch {
+    return { ok: false, error: 'Could not reach TradFlow API' };
+  }
+}
+
+/** Ensure sessionStorage has member token when parent app uses Supabase auth. */
+export async function ensureMemberTokenFromSupabase(): Promise<string | null> {
+  const existing = readMemberToken();
+  if (existing) return existing;
+  if (typeof window === 'undefined') return null;
+  try {
+    const { getSupabase } = await import('../supabase');
+    const sb = getSupabase();
+    if (!sb) return null;
+    const { data } = await sb.auth.getSession();
+    const access = data.session?.access_token;
+    if (!access) return null;
+    const bridged = await bridgeMemberFromSupabase(access);
+    if (!bridged.ok) return null;
+    writeMemberDeskFlag(true, bridged.token);
+    return bridged.token;
+  } catch {
+    return null;
+  }
+}
+
 export function registerMemberOnServer(email: string, password: string) {
   return memberAuth('register', email, password);
 }
@@ -135,6 +214,28 @@ export async function fetchMemberProfile(
     return res.ok && data.ok && data.profile ? data.profile : null;
   } catch {
     return null;
+  }
+}
+
+export async function saveMemberDisplayName(
+  token: string,
+  displayName: string,
+): Promise<boolean> {
+  const base = apiBase();
+  if (!base) return false;
+  try {
+    const res = await fetch(`${base}/api/member/display-name`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ display_name: displayName }),
+    });
+    const data = (await res.json()) as { ok?: boolean };
+    return res.ok && Boolean(data.ok);
+  } catch {
+    return false;
   }
 }
 

@@ -1,0 +1,1279 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Anchor, Bot, Coins, Flame, Lock, Unlock, ShieldCheck, Radar, LineChart,
+  FlaskConical, ClipboardCheck, Wallet, ArrowDownToLine, RotateCcw, Send,
+  Check, Loader2, Eye, Crosshair, Gauge, Trash2, LifeBuoy, Pause, Play,
+  LayoutGrid, Command, Activity, X,
+} from "lucide-react";
+import { apiGet, apiPost } from "./api";
+import { useMemberToken } from "./memberBridge";
+import {
+  holdsPlacedFromJourney,
+  journeyToAnswers,
+  journeyToUiStep,
+  mapLedger,
+  type ApiJourney,
+  type UiStep,
+  type WalletPayload,
+} from "./journeyUi";
+import type { LedgerEntry } from "./types";
+
+type Step = UiStep;
+type Panel = "" | "pad" | "command" | "live";
+type Held = { simulator: number; journey: number; safety: number };
+type Answers = { market: string; amount: number; target: number; guardian: number };
+type History = { market: string; amount: number; target: number; stage: string; when: string } | null;
+
+const PACKS = [10, 20, 30, 50];
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+const STAGES = ["Ignition", "Market Scan", "Simulation", "Assessment", "TFC Holds", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Legacy/UPRM"];
+const FLEET = [
+  { name: "Eyes Boat", role: "Scanning the water for movement", icon: Eye },
+  { name: "Elite Tracker", role: "Tracking the strongest names", icon: Crosshair },
+  { name: "Alpha Scanner", role: "Checking for an edge", icon: Radar },
+  { name: "Simulator Bot", role: "Running your paper journey Mon–Fri", icon: FlaskConical },
+  { name: "Assessment Bot", role: "Scoring feasibility, GO / NO-GO", icon: ClipboardCheck },
+];
+const ALL_BOTS = [
+  { name: "Eyes Boat", group: "Data", duty: "Scanning what is trading now", standby: false },
+  { name: "Elite Tracker", group: "Data", duty: "Tracking elite wallet activity", standby: false },
+  { name: "Alpha Scanner", group: "Data", duty: "Checking for an edge", standby: false },
+  { name: "Journey Execution", group: "Execution", duty: "Runs the Mon–Fri paper journey", standby: false },
+  { name: "Discipline Coach", group: "Protection", duty: "Keeps the plan, stops chasing", standby: false },
+  { name: "Guardian", group: "Protection", duty: "Pauses at your drawdown threshold", standby: false },
+  { name: "Simulator Bot", group: "Standby after Monday", duty: "Woken to re-check the route", standby: true },
+  { name: "Assessment Bot", group: "Standby after Monday", duty: "Woken to re-score GO / NO-GO", standby: true },
+];
+
+/* Prototype scan data — PAPER/SIMULATOR only, not real live prices. */
+const SCAN: Record<string, { items: { name: string; note: string; signal: number }[]; elite: string; win: string }> = {
+  Crypto: {
+    items: [
+      { name: "BTC", note: "Most traded in the system right now", signal: 78 },
+      { name: "ETH", note: "Strong follow-through behind BTC", signal: 71 },
+      { name: "SOL", note: "Selling pressure easing, watch closely", signal: 64 },
+    ],
+    elite: "Elite wallets in the prototype feed are accumulating BTC on dips, trimming smaller alts.",
+    win: "55–68%",
+  },
+  Forex: {
+    items: [
+      { name: "EUR/USD", note: "Most traded pair in the system right now", signal: 72 },
+      { name: "GBP/USD", note: "Steady range, clean levels", signal: 68 },
+      { name: "USD/JPY", note: "Momentum building, higher risk", signal: 61 },
+    ],
+    elite: "Elite wallets in the prototype feed are favouring EUR/USD longs, light on USD/JPY.",
+    win: "52–64%",
+  },
+  Indices: {
+    items: [
+      { name: "S&P 500", note: "Most traded index in the system right now", signal: 74 },
+      { name: "Nasdaq 100", note: "Tech leading, signal strengthening", signal: 70 },
+      { name: "FTSE 100", note: "Quiet, defensive rotation", signal: 58 },
+    ],
+    elite: "Elite wallets in the prototype feed are adding to broad indices, avoiding single names.",
+    win: "54–66%",
+  },
+};
+const scanFor = (market: string) => SCAN[market] ?? {
+  items: [
+    { name: "BTC (Crypto)", note: "Eyes Boat's strongest movement across markets", signal: 76 },
+    { name: "S&P 500 (Indices)", note: "Second strongest, steadier route", signal: 71 },
+    { name: "EUR/USD (Forex)", note: "Cleanest range in the system", signal: 66 },
+  ],
+  elite: "Elite wallets in the prototype feed are concentrated in BTC and broad indices today.",
+  win: "54–67%",
+};
+
+const gbp = (n: number) => `£${Number.isInteger(n) ? n : n.toFixed(2)}`;
+const nowTime = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+
+function feasibility(amount: number, target: number) {
+  const r = amount > 0 ? target / amount : 1;
+  if (r <= 0.25) return { label: "Possible", score: 82, color: "var(--good)", note: "A modest target against this deployment. Still not guaranteed — markets move, and the Guardian can stop the journey early." };
+  if (r <= 0.6) return { label: "Tight", score: 68, color: "var(--warn)", note: "Achievable on a good week, but there is little room for a bad day. The plan protects capital first and chases the target second." };
+  return { label: "Unrealistic", score: 31, color: "var(--bad)", note: "That return on this deployment by Friday would need exceptional luck. The Captain recommends a smaller target or a larger deployment." };
+}
+
+export default function App() {
+  const token = useMemberToken();
+  const [journeyId, setJourneyId] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const autoIgniteDone = useRef(false);
+
+  const [available, setAvailable] = useState(0);
+  const [held, setHeld] = useState<Held>({ simulator: 0, journey: 0, safety: 0 });
+  const [ledger, setLedger] = useState<LedgerEntry[]>([]);
+  const [step, setStep] = useState<Step>("idle");
+  const [answers, setAnswers] = useState<Answers>({ market: "", amount: 50, target: 20, guardian: 15 });
+  const [holdsPlaced, setHoldsPlaced] = useState(false);
+  const [fleetDone, setFleetDone] = useState(0);
+  const [customMode, setCustomMode] = useState<"" | "amount" | "target">("");
+  const [customValue, setCustomValue] = useState("");
+  const [notice, setNotice] = useState("");
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [paperNotice, setPaperNotice] = useState(
+    "PAPER / SIMULATOR — prototype market scan, not live exchange prices. TFC packs use Stripe test mode.",
+  );
+  const [paused, setPaused] = useState(false);
+  const [panel, setPanel] = useState<Panel>("");
+  const [scanTick, setScanTick] = useState(0);
+  const [dayIndex, setDayIndex] = useState(0); // 0 Mon … 4 Fri, 5 Legacy/UPRM
+  const [history, setHistory] = useState<History>(null);
+  const [killSwitch, setKillSwitch] = useState(false);
+  const [botOn, setBotOn] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(ALL_BOTS.map((b) => [b.name, !b.standby])),
+  );
+  const [confirmAbandon, setConfirmAbandon] = useState(false);
+
+  const chatRef = useRef<HTMLDivElement>(null);
+  const walletRef = useRef<HTMLDivElement>(null);
+
+  const applyWallet = useCallback((w: WalletPayload) => {
+    setAvailable(Number(w.available ?? 0));
+    const heldTotal = Number(w.held ?? 0);
+    setHeld({
+      simulator: Math.round(heldTotal * 0.1 * 100) / 100,
+      journey: Math.round(heldTotal * 0.7 * 100) / 100,
+      safety: Math.round(heldTotal * 0.2 * 100) / 100,
+    });
+    setLedger(mapLedger(w.ledger));
+  }, []);
+
+  const hydrateJourney = useCallback((j: ApiJourney) => {
+    setJourneyId(j.id);
+    setAnswers(journeyToAnswers(j));
+    setStep(journeyToUiStep(j));
+    setPaused(j.status === "paused");
+    setHoldsPlaced(holdsPlacedFromJourney(j));
+    const dep = j.deployment as { journey?: number } | undefined;
+    if (dep?.journey) {
+      setHeld({
+        simulator: Math.round((j.amount_gbp ?? 0) * 0.1 * 100) / 100,
+        journey: Math.round((j.amount_gbp ?? 0) * 0.7 * 100) / 100,
+        safety: Math.round((j.amount_gbp ?? 0) * 0.2 * 100) / 100,
+      });
+    }
+    if ((j.scan_result as { items?: unknown[] })?.items?.length) setScanTick(3);
+  }, []);
+
+  const syncProduction = useCallback(async () => {
+    if (!token) return;
+    setSyncing(true);
+    try {
+      const [ctx, wallet] = await Promise.all([
+        apiGet<{
+          journey: ApiJourney | null;
+          profile?: { display_name?: string };
+        }>("/api/captain/context", token),
+        apiGet<WalletPayload>("/api/tfc/wallet", token),
+      ]);
+      applyWallet(wallet);
+      if (ctx.journey) hydrateJourney(ctx.journey);
+      else {
+        setStep("idle");
+        setJourneyId(null);
+      }
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "desk_sync_failed");
+    } finally {
+      setSyncing(false);
+    }
+  }, [token, applyWallet, hydrateJourney]);
+
+  useEffect(() => {
+    void syncProduction();
+  }, [syncProduction]);
+
+  useEffect(() => {
+    if (!token || autoIgniteDone.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("ignite") !== "1") return;
+    autoIgniteDone.current = true;
+    void (async () => {
+      try {
+        const res = await apiPost<{ journey: ApiJourney }>("/api/captain/ignite", token);
+        hydrateJourney(res.journey);
+        setStep("market");
+        setNotice("");
+        document.getElementById("captain")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : "ignite_failed");
+      }
+    })();
+  }, [token, hydrateJourney]);
+
+  const heldTotal = held.simulator + held.journey + held.safety;
+  const split = {
+    simulator: Math.round(answers.amount * 0.1),
+    journey: Math.round(answers.amount * 0.7),
+    safety: answers.amount - Math.round(answers.amount * 0.1) - Math.round(answers.amount * 0.7),
+  };
+  const feas = feasibility(answers.amount, answers.target);
+  const shortfall = Math.max(0, answers.amount - available);
+  const scan = scanFor(answers.market);
+
+  /* timeline position */
+  const activeStage =
+    step === "idle" || step === "market" ? 0
+    : step === "scan" ? 1
+    : step === "fleet" ? (fleetDone >= 4 ? 3 : 2)
+    : step === "result" ? (holdsPlaced ? 5 + dayIndex : 4)
+    : 2; // amount/target/guardian/permission/declined prepare the simulation
+  const journeyActive = step !== "idle";
+  const statusLine = paused
+    ? `Paused at ${STAGES[activeStage]} — your place is saved. Resume whenever you're ready.`
+    : killSwitch
+      ? "Kill-switch on (prototype) — fleet held. Turn it off in Command Center to resume."
+      : step === "idle" ? "Standing by — press FIRE to ignite a journey."
+      : step === "market" ? "Ignition — Captain is asking what you're trading with today."
+      : step === "scan" ? (scanTick >= 3 ? "Market Scan complete — here's what is trading in the system." : "Eyes Boat scanning what is trading now…")
+      : step === "amount" ? "Market Scan in — Captain is setting this week's deployment."
+      : step === "target" ? "Captain is checking your target against the scan."
+      : step === "guardian" ? "Guardian threshold being set before simulation."
+      : step === "permission" ? "Waiting for your permission to wake Simulator Bot & Eyes Boat."
+      : step === "declined" ? "Fleet asleep — no TFC moved. Wake them when ready."
+      : step === "fleet" ? (fleetDone >= 4 ? "Assessment Bot scoring feasibility, GO / NO-GO…" : "Simulator Bot running your paper journey Mon–Fri…")
+      : holdsPlaced
+        ? dayIndex >= 5 ? "Legacy/UPRM — journey complete, results banked to your record." : `${STAGES[5 + dayIndex]} — paper journey running, daily cap ${gbp(split.journey / 5)}, Guardian at ${answers.guardian}%.`
+        : "Assessment in — waiting on TFC holds to arm Monday.";
+
+  /* ---------- market scan animation ---------- */
+  useEffect(() => {
+    if (step !== "scan" || paused || scanTick >= 3) return;
+    const t = setTimeout(() => setScanTick((n) => Math.min(3, n + 1)), 800);
+    return () => clearTimeout(t);
+  }, [step, paused, scanTick]);
+
+  /* ---------- fleet animation ---------- */
+  useEffect(() => {
+    if (step !== "fleet" || paused || killSwitch) return;
+    const iv = setInterval(() => {
+      setFleetDone((d) => {
+        if (d >= FLEET.length) {
+          clearInterval(iv);
+          setTimeout(() => setStep("result"), 650);
+          return d;
+        }
+        return d + 1;
+      });
+    }, 750);
+    return () => clearInterval(iv);
+  }, [step, paused, killSwitch]);
+
+  useEffect(() => {
+    chatRef.current?.scrollTo({ top: chatRef.current.scrollHeight, behavior: "smooth" });
+  }, [step, fleetDone, holdsPlaced, ledger.length, scanTick, panel]);
+
+  async function buyPack(pack: number) {
+    if (!token) {
+      setNotice("Sign in on TradeFlow OS — member session required.");
+      return;
+    }
+    try {
+      const res = await apiPost<{ url?: string }>("/api/tfc/checkout", token, { pack_gbp: pack });
+      if (res.url) {
+        (window.top ?? window).location.assign(res.url);
+        return;
+      }
+      setNotice("Checkout could not start — Stripe test mode may be misconfigured.");
+    } catch (e) {
+      const err = e as { body?: { error?: string } };
+      setNotice(err.body?.error === "stripe_not_configured" ? "Stripe test keys not set on server." : String((e as Error).message));
+    }
+  }
+
+  async function withdraw() {
+    if (!token || available <= 0) return;
+    try {
+      await apiPost("/api/tfc/withdraw-unused", token);
+      await syncProduction();
+      setNotice("Unused TFC withdrawal recorded — test-mode Stripe refund flow.");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "withdraw_failed");
+    }
+  }
+
+  async function pauseJourney() {
+    if (!token || !journeyId) {
+      setPaused(true);
+      return;
+    }
+    try {
+      const res = await apiPost<{ journey: ApiJourney }>(`/api/captain/journeys/${journeyId}/pause`, token);
+      if (res.journey) hydrateJourney(res.journey);
+      setPaused(true);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "pause_failed");
+    }
+  }
+
+  async function resumeJourney() {
+    if (!token || !journeyId) {
+      setPaused(false);
+      return;
+    }
+    try {
+      const res = await apiPost<{ journey: ApiJourney }>(`/api/captain/journeys/${journeyId}/resume`, token);
+      if (res.journey) hydrateJourney(res.journey);
+      setPaused(false);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "resume_failed");
+    }
+  }
+
+  async function fire() {
+    if (!token) {
+      setNotice("Sign in on TradeFlow OS — member session required.");
+      return;
+    }
+    if (step === "idle" || !journeyId) {
+      try {
+        const res = await apiPost<{ journey: ApiJourney }>("/api/captain/ignite", token);
+        hydrateJourney(res.journey);
+        setStep("market");
+        setPaused(false);
+        setNotice("");
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : "ignite_failed");
+        return;
+      }
+    } else if (paused && journeyId) {
+      try {
+        const res = await apiPost<{ journey: ApiJourney }>(`/api/captain/journeys/${journeyId}/resume`, token);
+        if (res.journey) hydrateJourney(res.journey);
+        setPaused(false);
+      } catch (e) {
+        setNotice(e instanceof Error ? e.message : "resume_failed");
+      }
+    }
+    document.getElementById("captain")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function answerMarket(m: string) {
+    if (!token || !journeyId) return;
+    setAnswers((a) => ({ ...a, market: m }));
+    setScanTick(0);
+    setStep("scan");
+    try {
+      await apiPost("/api/captain/advance", token, {
+        action: "market",
+        market: m.toLowerCase(),
+        journey_id: journeyId,
+      });
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "market_scan_failed");
+    }
+  }
+  function answerAmount(n: number) { setAnswers((a) => ({ ...a, amount: n })); setCustomMode(""); setStep("target"); }
+  function answerTarget(n: number) { setAnswers((a) => ({ ...a, target: n })); setCustomMode(""); setStep("guardian"); }
+  async function answerGuardian(n: number) {
+    if (!token || !journeyId) return;
+    setAnswers((a) => ({ ...a, guardian: n }));
+    setStep("permission");
+    try {
+      await apiPost("/api/captain/advance", token, {
+        action: "answers",
+        journey_id: journeyId,
+        amount_gbp: answers.amount,
+        target_return_gbp: answers.target,
+        guardian_threshold: n,
+      });
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "assessment_failed");
+    }
+  }
+
+  function submitCustom() {
+    const n = Math.round(Number(customValue));
+    if (!n || n <= 0) { setNotice("Enter an amount above £0."); return; }
+    setCustomValue("");
+    if (customMode === "amount") answerAmount(n); else answerTarget(n);
+  }
+
+  async function placeHolds() {
+    if (!token || !journeyId || holdsPlaced) return;
+  if (available < answers.amount) {
+      setNotice("Insufficient TFC — buy a pack below. Journey pauses at TFC holds until funded.");
+      setPaused(true);
+      return;
+    }
+    try {
+      const res = await apiPost<{ journey?: ApiJourney; holds?: Record<string, number> }>(
+        "/api/tfc/holds",
+        token,
+        { journey_id: journeyId, amount_gbp: answers.amount },
+      );
+      if (res.journey) hydrateJourney(res.journey);
+      setHoldsPlaced(true);
+      setDayIndex(0);
+      setHistory({
+        market: answers.market,
+        amount: answers.amount,
+        target: answers.target,
+        stage: "TFC holds placed — Monday armed",
+        when: new Date().toLocaleDateString(),
+      });
+      setNotice("TFC holds placed — paper journey armed for Monday. Wallet updated from server ledger.");
+      await syncProduction();
+    } catch (e) {
+      const err = e as { body?: { error?: string; needs_pack?: boolean; journey?: ApiJourney } };
+      if (err.body?.error === "insufficient_tfc") {
+        if (err.body.journey) hydrateJourney(err.body.journey);
+        setPaused(true);
+        setNotice("Insufficient TFC — buy a pack to continue. No funds moved.");
+        return;
+      }
+      setNotice(e instanceof Error ? e.message : "holds_failed");
+    }
+  }
+
+  function rememberJourney(stage: string) {
+    if (answers.market) {
+      setHistory({ market: answers.market, amount: answers.amount, target: answers.target, stage, when: new Date().toLocaleDateString() });
+    }
+  }
+
+  function releaseHolds() {
+    if (!holdsPlaced) return;
+    setNotice("To release holds, abandon the journey or complete the week — balances follow server ledger.");
+  }
+
+  function startAgain() {
+    rememberJourney(holdsPlaced ? "Holds released to re-plot" : "Re-plotted before holds");
+    releaseHolds();
+    setHoldsPlaced(false);
+    setDayIndex(0);
+    setPaused(false);
+    setAnswers({ market: "", amount: 50, target: 20, guardian: 15 });
+    setCustomMode("");
+    setStep("market");
+    setNotice("");
+    document.getElementById("captain")?.scrollIntoView({ behavior: "smooth" });
+  }
+
+  function abandonJourney() {
+    rememberJourney("Journey abandoned — ledger kept");
+    releaseHolds();
+    setHoldsPlaced(false);
+    setDayIndex(0);
+    setPaused(false);
+    setConfirmAbandon(false);
+    setAnswers({ market: "", amount: 50, target: 20, guardian: 15 });
+    setCustomMode("");
+    setStep("idle");
+    setNotice("Journey abandoned. Your TFC wallet and ledger history are untouched.");
+  }
+
+  function advanceDay() {
+    if (dayIndex >= 5) return;
+    const next = dayIndex + 1;
+    setDayIndex(next);
+    if (next >= 5) {
+      rememberJourney("Journey complete — Legacy/UPRM");
+      setNotice("Friday complete. Journey banked to Legacy/UPRM in your saved record.");
+    } else {
+      setNotice(`${STAGES[5 + next]} — paper journey advanced (prototype simulation).`);
+    }
+  }
+
+  async function resetPrototype() {
+    setConfirmReset(false);
+    setNotice("Refresh from server — wallet and journey state come from Supabase.");
+    await syncProduction();
+  }
+
+  const stepIndex = ["market", "scan", "amount", "target", "guardian", "permission"].indexOf(step);
+  const suggestedPack = PACKS.find((p) => p >= shortfall) ?? 50;
+  const afterScan = ["amount", "target", "guardian", "permission", "declined", "fleet", "result"].includes(step);
+  const greetingHistory = history
+    ? `Good to see you back. From your saved record: last journey was ${gbp(history.amount)} on ${history.market}, targeting +${gbp(history.target)} — ${history.stage.toLowerCase()} (${history.when}). Wallet: ${available} TFC available${heldTotal ? `, ${heldTotal} held` : ""}. The bots are equipped with that history.`
+    : ledger.length > 0
+      ? `From your saved prototype record: ${available} TFC available${heldTotal ? `, ${heldTotal} held` : ""}, ${ledger.length} ledger movement${ledger.length === 1 ? "" : "s"} so far. No completed journey on record yet.`
+      : "This is our first journey together — no trading history on record yet, so we build it from here, paper first.";
+
+  return (
+    <div
+      data-safe-area-inset-root
+      className="min-h-screen overflow-x-clip bg-[var(--navy)] text-[var(--ink)]"
+      style={{ boxSizing: "border-box", paddingTop: "var(--safe-area-inset-top)" }}
+    >
+      {/* header */}
+      <header
+        data-safe-area-sticky-top
+        className="sticky z-20 border-b border-[var(--line)] bg-[var(--navy)]/95 backdrop-blur"
+        style={{ top: "var(--safe-area-inset-top)" }}
+      >
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--gold)] text-[var(--navy)]"><Anchor size={20} strokeWidth={2.6} /></span>
+            <span className="font-display text-lg font-black tracking-tight">TradeFlow <span className="text-[var(--gold)]">OS</span></span>
+          </div>
+          <a
+            href="/dashboard-preview"
+            data-testid="captain-save-exit"
+            className="rounded-full border border-white/20 px-3 py-1.5 text-xs font-extrabold text-[var(--muted)] hover:border-[var(--gold)] hover:text-[var(--gold)]"
+          >
+            Save &amp; exit → UPRM
+          </a>
+          <span className="rounded-full border border-[var(--gold)] px-2.5 py-1 text-[11px] font-extrabold tracking-widest text-[var(--gold)]">PAPER / SIMULATOR</span>
+          <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold tracking-widest text-[var(--muted)]">TFC PROTOTYPE CHECKOUT</span>
+          <div className="ml-auto flex items-center gap-2 rounded-full bg-[var(--navy-3)] px-3.5 py-1.5">
+            <Coins size={16} className="text-[var(--gold)]" />
+            <span className="font-display text-base font-black">{available} TFC</span>
+            {heldTotal > 0 && <span className="text-xs font-bold text-[var(--muted)]">+ {heldTotal} held</span>}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-4 pb-16 sm:px-6">
+        {/* ignition + wallet */}
+        <section className="grid gap-5 pt-6 lg:grid-cols-[1fr_1.15fr]">
+          <div className="rise rounded-3xl border border-[var(--line)] bg-gradient-to-b from-[var(--navy-3)] to-[var(--navy-2)] p-6 text-center sm:p-8">
+            <h1 className="font-display text-[clamp(1.7rem,5vw,2.6rem)] font-black leading-tight">
+              Captain Ignition
+            </h1>
+            <p className="mx-auto mt-2 max-w-sm text-sm font-medium leading-relaxed text-[var(--muted)]">
+              Press FIRE and the Captain — TradeFlow Live Bot — will talk you through this week's paper journey, step by step.
+            </p>
+            <button
+              type="button"
+              data-testid="captain-fire-ignition"
+              onClick={fire}
+              aria-label="Fire ignition"
+              className="fire-pulse group mx-auto mt-7 flex h-44 w-44 flex-col items-center justify-center rounded-full border-4 border-[var(--gold-2)] bg-gradient-to-b from-[#e8c85a] to-[var(--gold)] text-[var(--navy)] transition-transform active:scale-95 sm:h-52 sm:w-52"
+            >
+              <Flame size={44} strokeWidth={2.4} className="transition-transform group-hover:scale-110" />
+              <span className="font-display text-4xl font-black tracking-tight">FIRE</span>
+              <span className="text-[11px] font-extrabold tracking-[0.25em]">IGNITION</span>
+            </button>
+            <p className="mt-6 text-xs font-bold tracking-widest text-[var(--muted)]">
+              {step === "idle" ? "ENGINE COLD — READY WHEN YOU ARE" : paused ? `PAUSED AT ${STAGES[activeStage].toUpperCase()} — PLACE SAVED` : step === "result" ? "JOURNEY PLOTTED — SEE THE CAPTAIN'S CARD" : "ENGINE RUNNING — CAPTAIN IS TALKING"}
+            </p>
+            <div className="mx-auto mt-5 grid max-w-md grid-cols-3 gap-2 text-center">
+              {[
+                { icon: Bot, t: "Captain guides" },
+                { icon: FlaskConical, t: "Bots simulate" },
+                { icon: ShieldCheck, t: "Guardian protects" },
+              ].map(({ icon: Icon, t }) => (
+                <div key={t} className="rounded-2xl bg-black/25 px-2 py-3">
+                  <Icon size={18} className="mx-auto text-[var(--gold)]" />
+                  <p className="mt-1.5 text-[11px] font-bold leading-tight">{t}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* wallet */}
+          <div ref={walletRef} className="rise rounded-3xl border border-[var(--line)] bg-[var(--panel)] p-6 sm:p-7" style={{ animationDelay: "80ms" }}>
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="flex items-center gap-2 text-xs font-extrabold tracking-widest text-[var(--muted)]"><Wallet size={14} className="text-[var(--gold)]" /> TFC WALLET</p>
+                <p className="font-display mt-1 text-[clamp(2.2rem,7vw,3.4rem)] font-black leading-none">
+                  {available} <span className="text-xl text-[var(--gold)]">TFC</span>
+                </p>
+                <p className="mt-1.5 text-sm font-semibold text-[var(--muted)]">
+                  Available · 1 TFC = £1{heldTotal > 0 ? ` · ${heldTotal} TFC held (${held.simulator} simulator / ${held.journey} journey / ${held.safety} safety)` : ""}
+                </p>
+              </div>
+              <button
+                onClick={withdraw}
+                disabled={available <= 0}
+                className="flex items-center gap-2 rounded-full border border-[var(--gold)] px-4 py-2.5 text-sm font-extrabold text-[var(--gold)] transition enabled:hover:bg-[var(--gold)] enabled:hover:text-[var(--navy)] disabled:opacity-35"
+              >
+                <ArrowDownToLine size={16} /> Withdraw unused TFC
+              </button>
+            </div>
+
+            <p className="mt-6 text-xs font-extrabold tracking-widest text-[var(--muted)]">BUY A PACK — STRIPE TEST MODE</p>
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {PACKS.map((p) => (
+                <button
+                  key={p}
+                  onClick={() => buyPack(p)}
+                  className="rounded-2xl border border-[var(--line)] bg-[var(--navy)] px-3 py-4 text-left transition hover:border-[var(--gold)] hover:bg-[var(--navy-3)] active:scale-[0.98]"
+                >
+                  <Coins size={18} className="text-[var(--gold)]" />
+                  <span className="font-display mt-2 block text-2xl font-black">{p} TFC</span>
+                  <span className="text-sm font-bold text-[var(--muted)]">{gbp(p)} pack</span>
+                </button>
+              ))}
+            </div>
+
+            {notice && <p className="rise mt-4 rounded-2xl bg-[var(--gold)]/15 px-4 py-3 text-sm font-bold text-[var(--gold-2)] [overflow-wrap:anywhere]">{notice}</p>}
+
+            <p className="mt-5 border-t border-white/10 pt-4 text-[13px] font-medium leading-relaxed text-[var(--muted)]">
+              The boundary: TFC pays for TradeFlow services and journey deployment gates inside this system.
+              Your trading capital and any profit stay in your own exchange account — TradeFlow never holds them.
+              Unused TFC is refundable to your original payment method.
+            </p>
+            {syncing && <p className="mt-2 text-xs font-semibold text-[var(--muted)]">Syncing wallet &amp; journey…</p>}
+            {paperNotice && <p className="mt-2 text-xs font-semibold text-[var(--warn)]">{paperNotice}</p>}
+          </div>
+        </section>
+
+        {/* captain chat */}
+        <section
+          id="captain"
+          data-testid="captain-wizard"
+          data-step={step}
+          className="mt-5 overflow-hidden rounded-3xl border border-[var(--line)] bg-[var(--panel)]"
+        >
+          <div className="border-b border-white/10 px-5 py-4 sm:px-7">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--gold)] text-[var(--navy)]"><Bot size={24} strokeWidth={2.4} /></span>
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-black leading-tight">TradeFlow Live Bot — the Captain</h2>
+                <p className="text-xs font-bold text-[var(--muted)]">
+                  {step === "idle" ? "Standing by. Press FIRE to start." : paused ? "Paused — journey saved at this exact stage." : step === "fleet" ? "Fleet is working…" : step === "result" ? "Journey plotted. Review the card below." : "Guiding your ignition, one question at a time."}
+                </p>
+              </div>
+              {stepIndex >= 0 && (
+                <div className="ml-auto flex items-center gap-1.5" aria-label={`Question ${stepIndex + 1} of 6`}>
+                  {[0, 1, 2, 3, 4, 5].map((i) => (
+                    <span key={i} className={`h-2 rounded-full transition-all ${i <= stepIndex ? "w-6 bg-[var(--gold)]" : "w-2 bg-white/20"}`} />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* journey timeline */}
+            <div className="mt-4 rounded-2xl bg-[var(--navy)] px-3 py-3 sm:px-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <p
+                  className="text-[11px] font-black tracking-widest text-[var(--gold)]"
+                  data-testid="captain-answers-summary"
+                >
+                  JOURNEY TIMELINE{answers.market ? ` — ${answers.market.toUpperCase()} ${gbp(answers.amount)}` : ""}
+                </p>
+                {paused && <span className="rounded-full bg-[var(--warn)] px-2.5 py-0.5 text-[11px] font-black tracking-wide text-[var(--navy)]">PAUSED</span>}
+                <div className="ml-auto flex flex-wrap gap-2">
+                  {journeyActive && (paused ? (
+                    <button type="button" data-testid="captain-resume" onClick={() => void resumeJourney()} className="flex items-center gap-1.5 rounded-full bg-[var(--gold)] px-3.5 py-1.5 text-xs font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)]">
+                      <Play size={13} strokeWidth={3} /> Continue / Resume
+                    </button>
+                  ) : (
+                    <button type="button" data-testid="captain-pause" onClick={() => void pauseJourney()} className="flex items-center gap-1.5 rounded-full border border-[var(--gold)] px-3.5 py-1.5 text-xs font-extrabold text-[var(--gold)] transition hover:bg-[var(--gold)]/10">
+                      <Pause size={13} strokeWidth={3} /> Pause journey
+                    </button>
+                  ))}
+                  {journeyActive && !paused && (
+                    <button onClick={() => document.getElementById("captain")?.scrollIntoView({ behavior: "smooth" })} className="flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-extrabold transition hover:bg-white/20">
+                      <Play size={13} strokeWidth={3} /> Continue
+                    </button>
+                  )}
+                  {journeyActive && (confirmAbandon ? (
+                    <>
+                      <button onClick={abandonJourney} className="rounded-full bg-[var(--bad)] px-3.5 py-1.5 text-xs font-black text-[var(--navy)]">Confirm abandon</button>
+                      <button onClick={() => setConfirmAbandon(false)} className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-extrabold">Keep journey</button>
+                    </>
+                  ) : (
+                    <button onClick={() => setConfirmAbandon(true)} className="flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-extrabold transition hover:bg-white/20">
+                      <X size={13} strokeWidth={3} /> Abandon journey
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-3 overflow-x-auto pb-1" aria-label="Journey timeline stages">
+                <ol className="flex min-w-[720px] items-start">
+                  {STAGES.map((s, i) => {
+                    const done = journeyActive && i < activeStage;
+                    const active = journeyActive && i === activeStage;
+                    return (
+                      <li key={s} className="relative flex flex-1 flex-col items-center text-center">
+                        {i > 0 && <span className={`absolute right-1/2 top-[15px] h-1 w-full rounded ${done || active ? "bg-[var(--gold)]" : "bg-white/15"}`} />}
+                        <span
+                          className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-black ${
+                            done ? "border-[var(--gold)] bg-[var(--gold)] text-[var(--navy)]"
+                            : active && paused ? "border-[var(--warn)] bg-[var(--warn)] text-[var(--navy)]"
+                            : active ? "stage-blink border-[var(--gold)] bg-[var(--gold)] text-[var(--navy)]"
+                            : "border-white/25 bg-[var(--navy-3)] text-[var(--muted)]"
+                          }`}
+                        >
+                          {done ? <Check size={15} strokeWidth={3.5} /> : active ? i + 1 : <Lock size={12} />}
+                        </span>
+                        <span className={`mt-1.5 px-0.5 text-[10px] font-extrabold leading-tight ${active ? "text-[var(--gold-2)]" : done ? "text-[var(--ink)]" : "text-[var(--muted)] opacity-70"}`}>
+                          {s}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+              <p className="mt-2 flex items-center gap-2 text-[13px] font-bold text-[var(--gold-2)]" aria-live="polite">
+                <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${paused ? "bg-[var(--warn)]" : journeyActive ? "stage-blink bg-[var(--gold)]" : "bg-white/30"}`} />
+                <span className="[overflow-wrap:anywhere]">{statusLine}</span>
+              </p>
+            </div>
+
+            {/* connected access */}
+            <div className="mt-3 flex flex-wrap gap-2">
+              {([
+                { id: "pad" as Panel, label: "TradeFlow Pad", icon: LayoutGrid },
+                { id: "command" as Panel, label: "Command Center", icon: Command },
+                { id: "live" as Panel, label: "Live Trading", icon: Activity },
+              ]).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  onClick={() => setPanel(panel === id ? "" : id)}
+                  aria-pressed={panel === id}
+                  className={`flex items-center gap-2 rounded-full px-4 py-2.5 text-sm font-extrabold transition active:scale-[0.97] ${
+                    panel === id ? "bg-[var(--gold)] text-[var(--navy)]" : "border border-[var(--line)] bg-[var(--navy)] hover:border-[var(--gold)] hover:text-[var(--gold-2)]"
+                  }`}
+                >
+                  <Icon size={16} /> {label}
+                </button>
+              ))}
+              <span className="ml-auto self-center text-[11px] font-bold tracking-widest text-[var(--muted)]">CONNECTED · PAPER</span>
+            </div>
+
+            {panel === "pad" && (
+              <div className="rise mt-3 rounded-2xl bg-[var(--navy)] p-4 sm:p-5">
+                <p className="text-sm font-extrabold">TradeFlow Pad — 8 bots, 6 active Mon–Fri, 2 on standby</p>
+                <p className="mt-0.5 text-xs font-semibold text-[var(--muted)]">Fire or pause a bot pad (prototype status only — paper system).</p>
+                <ul className="mt-3 grid gap-2.5 sm:grid-cols-2">
+                  {ALL_BOTS.map((b) => {
+                    const on = !!botOn[b.name];
+                    return (
+                      <li key={b.name} className="flex items-center gap-3 rounded-2xl bg-white/5 px-3.5 py-3">
+                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${on ? "stage-blink bg-[var(--good)]" : "bg-white/30"}`} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-sm font-extrabold">{b.name} <span className="text-[11px] font-bold text-[var(--gold)]">{b.group.toUpperCase()}</span></span>
+                          <span className="block text-xs font-semibold text-[var(--muted)]">{b.duty} · {on ? (b.standby ? "Fired from standby" : "Active Mon–Fri") : b.standby ? "On standby" : "Paused"}</span>
+                        </span>
+                        <button
+                          onClick={() => setBotOn((s) => ({ ...s, [b.name]: !on }))}
+                          className={`shrink-0 rounded-full px-3.5 py-2 text-xs font-black transition active:scale-95 ${on ? "bg-white/10 hover:bg-white/20" : "bg-[var(--gold)] text-[var(--navy)] hover:bg-[var(--gold-2)]"}`}
+                        >
+                          {on ? "Pause" : "Fire"}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {panel === "command" && (
+              <div className="rise mt-3 rounded-2xl bg-[var(--navy)] p-4 sm:p-5">
+                <p className="text-sm font-extrabold">Command Center — fleet status</p>
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+                  <div className="rounded-2xl bg-white/5 p-3.5">
+                    <p className="text-[11px] font-black tracking-widest text-[var(--muted)]">FLEET</p>
+                    <p className="font-display mt-1 text-xl font-black">{Object.values(botOn).filter(Boolean).length} / 8 fired</p>
+                    <p className="text-xs font-semibold text-[var(--muted)]">{paused ? "Journey paused" : journeyActive ? `At ${STAGES[activeStage]}` : "No journey ignited"}</p>
+                  </div>
+                  <div className="rounded-2xl bg-white/5 p-3.5">
+                    <p className="flex items-center gap-1.5 text-[11px] font-black tracking-widest text-[var(--muted)]"><ShieldCheck size={13} className="text-[var(--gold)]" /> GUARDIAN</p>
+                    <p className="font-display mt-1 text-xl font-black">{answers.guardian}% threshold</p>
+                    <p className="text-xs font-semibold text-[var(--muted)]">Pauses the journey at this drawdown</p>
+                  </div>
+                  <div className="rounded-2xl bg-white/5 p-3.5">
+                    <p className="text-[11px] font-black tracking-widest text-[var(--muted)]">DAILY CAP</p>
+                    <p className="font-display mt-1 text-xl font-black">{gbp(split.journey / 5)} / day</p>
+                    <p className="text-xs font-semibold text-[var(--muted)]">{gbp(split.journey)} journey hold across Mon–Fri</p>
+                  </div>
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-white/5 p-3.5">
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-extrabold">Kill-switch (prototype)</span>
+                    <span className="block text-xs font-semibold text-[var(--muted)]">{killSwitch ? "On — fleet held, journey paused." : "Off — fleet free to run the paper journey."}</span>
+                  </span>
+                  <button
+                    onClick={() => { const next = !killSwitch; setKillSwitch(next); if (next && journeyActive) setPaused(true); }}
+                    aria-pressed={killSwitch}
+                    className={`rounded-full px-5 py-2.5 text-sm font-black transition active:scale-95 ${killSwitch ? "bg-[var(--bad)] text-[var(--navy)]" : "bg-white/10 hover:bg-white/20"}`}
+                  >
+                    {killSwitch ? "Kill-switch ON — release" : "Engage kill-switch"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {panel === "live" && (
+              <div className="rise mt-3 rounded-2xl bg-[var(--navy)] p-4 sm:p-5">
+                <p className="flex flex-wrap items-center gap-2 text-sm font-extrabold">
+                  Live Trading
+                  <span className="rounded-full border border-[var(--gold)] px-2.5 py-0.5 text-[11px] font-black tracking-widest text-[var(--gold)]">PAPER — PROTOTYPE FEED</span>
+                </p>
+                {answers.market ? (
+                  <>
+                    <p className="mt-1 text-xs font-semibold text-[var(--muted)]">Positions/signals pulled from the {answers.market} market scan. Prototype data, not real live prices.</p>
+                    <ul className="mt-3 space-y-2.5">
+                      {scan.items.map((it) => (
+                        <li key={it.name} className="rounded-2xl bg-white/5 px-3.5 py-3">
+                          <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                            <span className="font-extrabold">{it.name} <span className="font-semibold text-[var(--muted)]">· {it.note}</span></span>
+                            <span className="font-display font-black text-[var(--gold-2)]">Signal {it.signal}%</span>
+                          </div>
+                          <div className="mt-1.5 h-2 overflow-hidden rounded-full bg-white/10">
+                            <div className="h-full rounded-full bg-[var(--gold)]" style={{ width: `${it.signal}%` }} />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <p className="mt-2 text-sm font-semibold text-[var(--muted)]">No scan yet — press FIRE and choose a market, and the signals land here.</p>
+                )}
+                <div className="mt-4 grid grid-cols-5 gap-2">
+                  {DAYS.map((d, i) => {
+                    const state = !holdsPlaced ? "locked" : i < dayIndex ? "done" : i === dayIndex ? "current" : "locked";
+                    return (
+                      <div key={d} className={`rounded-2xl px-2 py-3 text-center ${state === "current" ? "border border-[var(--gold)] bg-[var(--gold)]/15" : "bg-white/5 opacity-70"}`}>
+                        <p className="font-display text-sm font-black sm:text-base">{d}</p>
+                        <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{gbp(split.journey / 5)}</p>
+                        <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-extrabold tracking-wide text-[var(--muted)]">
+                          {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : <><Lock size={11} /> LOCKED</>}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div ref={chatRef} className="max-h-[720px] space-y-4 overflow-y-auto px-5 py-6 sm:px-7">
+            {step === "idle" ? (
+              <Captain>Welcome aboard. I'm the Captain. Hit the big FIRE button and I'll say hello properly, check our history, and ask what you're trading with today.</Captain>
+            ) : (
+              <>
+                <Captain>Hello, how are you? {greetingHistory}</Captain>
+                <Captain>What are you trading with today?</Captain>
+              </>
+            )}
+            {answers.market && step !== "market" && step !== "idle" && <User>{answers.market}</User>}
+
+            {(step === "scan" || afterScan) && (
+              <Captain>
+                {step === "scan" && scanTick < 3
+                  ? "Eyes Boat, Elite Tracker and Alpha Scanner are running through the system now — checking what is selling and trading currently…"
+                  : `Scan complete. In the system right now: ${scan.items.map((i) => i.name).join(", ")}. ${scan.elite} Possibility of winning on this route: roughly ${scan.win} in the paper model — a possibility, never a guarantee.`}
+              </Captain>
+            )}
+
+            {step === "scan" && scanTick >= 3 && (
+              <div className="rise ml-0 max-w-2xl rounded-3xl border border-[var(--line)] bg-[var(--navy)] p-5 sm:ml-12">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="flex items-center gap-2 text-sm font-black"><Radar size={17} className="text-[var(--gold)]" /> Market Scan — {answers.market}</p>
+                  <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-black tracking-widest text-[var(--muted)]">PAPER/SIMULATOR PROTOTYPE DATA — NOT REAL LIVE PRICES</span>
+                </div>
+                <p className="mt-3 text-xs font-extrabold tracking-widest text-[var(--muted)]">TOP TRADING / SELLING IN THE SYSTEM NOW</p>
+                <ul className="mt-2 space-y-2.5">
+                  {scan.items.map((it) => (
+                    <li key={it.name}>
+                      <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                        <span className="font-extrabold">{it.name} <span className="font-semibold text-[var(--muted)]">· {it.note}</span></span>
+                        <span className="font-display font-black text-[var(--gold-2)]">Signal {it.signal}%</span>
+                      </div>
+                      <div className="mt-1 h-2 overflow-hidden rounded-full bg-white/10">
+                        <div className="h-full rounded-full bg-[var(--gold)]" style={{ width: `${it.signal}%` }} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-4 text-sm font-semibold leading-relaxed text-[var(--muted)]">
+                  <span className="font-extrabold text-[var(--ink)]">Elite wallet activity:</span> {scan.elite}
+                </p>
+                <p className="mt-2 text-sm font-semibold leading-relaxed text-[var(--muted)]">
+                  <span className="font-extrabold text-[var(--ink)]">Possibility of winning:</span> roughly {scan.win} on this route in the paper model.
+                  That is a simulated possibility, never a guarantee — the Guardian and daily cap exist because it can go the other way.
+                </p>
+              </div>
+            )}
+            {step === "scan" && scanTick < 3 && (
+              <div className="rise ml-12 flex items-center gap-2 rounded-3xl rounded-tl-md bg-[var(--navy)] px-5 py-3.5 text-sm font-bold text-[var(--muted)]">
+                <Loader2 size={16} className="animate-spin text-[var(--gold)]" />
+                Scanning{".".repeat(scanTick + 1)} {["Eyes Boat on the water", "Elite Tracker on the wallets", "Alpha Scanner checking the edge"][scanTick] ?? ""}
+              </div>
+            )}
+
+            {afterScan && <Captain>How much are you deploying this week? Most captains start at £50.</Captain>}
+            {["target", "guardian", "permission", "declined", "fleet", "result"].includes(step) && <User>{gbp(answers.amount)} this week</User>}
+
+            {["target", "guardian", "permission", "declined", "fleet", "result"].includes(step) && (
+              <Captain>And what return are you hoping for, and by when? Be honest — I'll tell you straight if it's realistic.</Captain>
+            )}
+            {["guardian", "permission", "declined", "fleet", "result"].includes(step) && <User>+{gbp(answers.target)} by Friday</User>}
+
+            {["guardian", "permission", "declined", "fleet", "result"].includes(step) && (
+              <Captain>Set the Guardian threshold — the drawdown level where protection steps in and pauses the journey.</Captain>
+            )}
+            {["permission", "declined", "fleet", "result"].includes(step) && <User>Guardian at {answers.guardian}%</User>}
+
+            {["permission", "declined", "fleet", "result"].includes(step) && (
+              <Captain>
+                Permission to wake the Simulator Bot and Eyes Boat? They'll run a paper simulation of a {gbp(answers.amount)} {answers.market} journey
+                aiming for +{gbp(answers.target)} by Friday, and check whether it's actually possible in that time. Paper only — nothing real moves.
+              </Captain>
+            )}
+            {["fleet", "result"].includes(step) && <User>Yes — wake them up</User>}
+            {step === "declined" && <User>Not yet</User>}
+            {step === "declined" && (
+              <Captain>No problem — the fleet stays asleep and no TFC moves. Say the word whenever you're ready and I'll wake them.</Captain>
+            )}
+
+            {step === "fleet" && (
+              <div className="rise ml-12 max-w-xl rounded-3xl rounded-tl-md bg-[var(--navy)] p-5">
+                <p className="text-xs font-extrabold tracking-widest text-[var(--gold)]">FLEET WORKING — PAPER SIMULATION</p>
+                <ul className="mt-3 space-y-3">
+                  {FLEET.map((b, i) => {
+                    const Icon = b.icon;
+                    const done = i < fleetDone;
+                    const active = i === fleetDone;
+                    return (
+                      <li key={b.name} className={`flex items-center gap-3 ${done || active ? "" : "opacity-40"}`}>
+                        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${done ? "bg-[var(--good)]/20 text-[var(--good)]" : "bg-white/10 text-[var(--gold)]"}`}>
+                          {done ? <Check size={17} strokeWidth={3} /> : active ? <Loader2 size={17} className="animate-spin" /> : <Icon size={17} />}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-sm font-extrabold">{b.name}</span>
+                          <span className="block text-xs font-semibold text-[var(--muted)]">{done ? "Report in." : b.role}</span>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
+            {step === "result" && (
+              <>
+                <Captain>
+                  Reports are in. Here's the collated picture for {gbp(answers.amount)} on {answers.market}, targeting +{gbp(answers.target)} by Friday
+                  with the Guardian at {answers.guardian}%. Read it before you commit any TFC.
+                </Captain>
+                <div className="rise ml-0 max-w-3xl rounded-3xl border border-[var(--line)] bg-[var(--navy)] p-5 sm:ml-12 sm:p-6">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="rounded-full px-3.5 py-1.5 text-sm font-black tracking-wide" style={{ background: "rgba(255,255,255,0.08)", color: feas.color }}>
+                      FEASIBILITY: {feas.label.toUpperCase()}
+                    </span>
+                    <span className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-extrabold tracking-widest text-[var(--muted)]">SIMULATED — NOT A GUARANTEE</span>
+                  </div>
+                  <p className="mt-3 text-sm font-medium leading-relaxed text-[var(--muted)]">{feas.note}</p>
+
+                  {/* assessment */}
+                  <div className="mt-5 rounded-2xl bg-white/5 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="flex items-center gap-2 text-sm font-extrabold"><Gauge size={16} className="text-[var(--gold)]" /> Assessment Bot score</p>
+                      <p className="font-display text-2xl font-black" style={{ color: feas.color }}>
+                        {feas.score}% <span className="text-sm">{feas.score >= 50 ? "GO" : "NO-GO"}</span>
+                      </p>
+                    </div>
+                    <div className="mt-2 h-3 overflow-hidden rounded-full bg-white/10">
+                      <div className="h-full rounded-full transition-all duration-700" style={{ width: `${feas.score}%`, background: feas.color }} />
+                    </div>
+                    <p className="mt-2 text-xs font-semibold text-[var(--muted)]">Simulated score from the paper run. Past simulation is not a promise of any return.</p>
+                  </div>
+
+                  {/* split */}
+                  <h3 className="mt-6 text-xs font-extrabold tracking-widest text-[var(--muted)]">HOW THE {gbp(answers.amount).toUpperCase()} IS DEPLOYED</h3>
+                  <div className="mt-3 space-y-3">
+                    {[
+                      { label: "Simulator", pct: 10, amt: split.simulator, desc: "Paper journey runs first, proves the route", color: "#7dd3fc" },
+                      { label: "Journey Mon–Fri", pct: 70, amt: split.journey, desc: `${gbp(split.journey / 5)} per day, Monday to Friday`, color: "var(--gold)" },
+                      { label: "Safety reserve", pct: 20, amt: split.safety, desc: "Held back, untouched unless the Guardian calls", color: "var(--good)" },
+                    ].map((s) => (
+                      <div key={s.label}>
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
+                          <span className="font-extrabold">{s.label} <span className="font-bold text-[var(--muted)]">· {s.pct}% · {s.desc}</span></span>
+                          <span className="font-display text-lg font-black">{gbp(s.amt)}</span>
+                        </div>
+                        <div className="mt-1 h-2.5 overflow-hidden rounded-full bg-white/10">
+                          <div className="h-full rounded-full" style={{ width: `${s.pct}%`, background: s.color }} />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* bots */}
+                  <h3 className="mt-6 text-xs font-extrabold tracking-widest text-[var(--muted)]">BOT ALLOCATION — 8 TOTAL, 6 ACTIVE MON–FRI</h3>
+                  <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+                    <BotGroup title="3 · Data" bots={["Eyes Boat", "Elite Tracker", "Alpha Scanner"]} />
+                    <BotGroup title="1 · Execution" bots={["Journey Execution"]} />
+                    <BotGroup title="2 · Protection" bots={["Discipline Coach", "Guardian"]} />
+                  </div>
+                  <p className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-[var(--muted)]">
+                    <LifeBuoy size={14} className="shrink-0 text-[var(--gold)]" />
+                    2 on standby after Monday: Assessment Bot and Simulator Bot, woken only if the plan needs re-checking.
+                  </p>
+
+                  {/* days */}
+                  <h3 className="mt-6 text-xs font-extrabold tracking-widest text-[var(--muted)]">THE WEEK — DAILY CAP {gbp(split.journey / 5)}</h3>
+                  <div className="mt-3 grid grid-cols-5 gap-2">
+                    {DAYS.map((d, i) => {
+                      const state = !holdsPlaced ? (i === 0 ? "current" : "locked") : i < dayIndex ? "done" : i === dayIndex ? "current" : "locked";
+                      return (
+                        <div key={d} className={`rounded-2xl px-2 py-3 text-center ${state === "current" ? "border border-[var(--gold)] bg-[var(--gold)]/15" : "bg-white/5 opacity-70"}`}>
+                          <p className="font-display text-sm font-black sm:text-base">{d}</p>
+                          <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{gbp(split.journey / 5)}</p>
+                          <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-extrabold tracking-wide text-[var(--muted)]">
+                            {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : <><Lock size={11} /> LOCKED</>}
+                          </p>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* commit */}
+                  <div className="mt-6 border-t border-white/10 pt-5">
+                    {holdsPlaced ? (
+                      <div>
+                        <p className="flex items-center gap-2 text-base font-extrabold text-[var(--good)]"><Check size={19} strokeWidth={3} /> TFC holds placed — paper journey {dayIndex >= 5 ? "complete, banked to Legacy/UPRM" : `on ${STAGES[5 + dayIndex]}`}.</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">
+                          {split.simulator} TFC simulator · {split.journey} TFC journey · {split.safety} TFC safety. Wallet now shows {available} available, {heldTotal} held.
+                        </p>
+                        <div className="mt-4 flex flex-wrap gap-2.5">
+                          {dayIndex < 5 && (
+                            <button onClick={advanceDay} disabled={paused} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-3 text-sm font-black text-[var(--navy)] transition enabled:hover:bg-[var(--gold-2)] disabled:opacity-40">
+                              <Play size={15} strokeWidth={3} /> Advance paper journey to {STAGES[6 + dayIndex]}
+                            </button>
+                          )}
+                          <button onClick={startAgain} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
+                            <RotateCcw size={16} strokeWidth={2.6} /> Re-plot — release holds &amp; ignite again
+                          </button>
+                        </div>
+                      </div>
+                    ) : shortfall > 0 ? (
+                      <div>
+                        <p className="text-base font-extrabold">You need {answers.amount} TFC for this journey — you have {available}.</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Buy a pack first (Stripe prototype, no real charge), then place the holds. Unused TFC stays refundable.</p>
+                        <div className="mt-4 flex flex-wrap gap-2.5">
+                          <button onClick={() => buyPack(suggestedPack)} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-3 text-sm font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
+                            <Coins size={16} /> Buy {gbp(suggestedPack)} pack ({suggestedPack} TFC)
+                          </button>
+                          <button onClick={() => walletRef.current?.scrollIntoView({ behavior: "smooth" })} className="rounded-full border border-[var(--gold)] px-5 py-3 text-sm font-extrabold text-[var(--gold)] transition hover:bg-[var(--gold)]/10">
+                            See all packs
+                          </button>
+                          <button onClick={startAgain} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
+                            <RotateCcw size={15} /> Re-plot journey
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <p className="text-base font-extrabold">Balance covers it: {available} TFC available.</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Placing holds moves {answers.amount} TFC into simulator, journey and safety holds. This starts the simulator — paper only.</p>
+                        <div className="mt-4 flex flex-wrap gap-2.5">
+                          <button onClick={placeHolds} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-6 py-3.5 text-base font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
+                            <Flame size={18} strokeWidth={2.6} /> Place TFC Holds / Start Simulator
+                          </button>
+                          <button onClick={startAgain} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
+                            <RotateCcw size={15} /> Re-plot journey
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* quick replies */}
+          {step !== "idle" && step !== "fleet" && step !== "result" && (
+            <div className="border-t border-white/10 px-5 py-4 sm:px-7">
+              {paused ? (
+                <div className="flex flex-wrap items-center gap-3">
+                  <p className="text-sm font-extrabold text-[var(--warn)]">Journey paused at {STAGES[activeStage]} — saved. Leave and come back, or resume now.</p>
+                  <button onClick={() => setPaused(false)} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-2.5 text-sm font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)]">
+                    <Play size={15} strokeWidth={3} /> Continue / Resume
+                  </button>
+                </div>
+              ) : customMode ? (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="text-sm font-extrabold" htmlFor="custom-amt">
+                    {customMode === "amount" ? "Deploying £" : "Target +£"}
+                  </label>
+                  <input
+                    id="custom-amt"
+                    type="number" min={1} inputMode="numeric" autoFocus
+                    value={customValue}
+                    onChange={(e) => setCustomValue(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && submitCustom()}
+                    placeholder="e.g. 75"
+                    className="w-28 rounded-full border border-[var(--line)] bg-[var(--navy)] px-4 py-2.5 text-base font-bold outline-none focus:border-[var(--gold)]"
+                  />
+                  <button onClick={submitCustom} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-2.5 text-sm font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)]">
+                    <Send size={15} /> Send
+                  </button>
+                  <button onClick={() => setCustomMode("")} className="rounded-full bg-white/10 px-4 py-2.5 text-sm font-extrabold">Back</button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2.5">
+                  {step === "market" && ["Crypto", "Forex", "Indices", "Let Eyes Boat scan"].map((m) => (
+                    <Quick key={m} testId={m === "Crypto" ? "captain-wizard-market-crypto" : undefined} onClick={() => answerMarket(m)}>{m === "Let Eyes Boat scan" ? "👁 Let Eyes Boat scan" : m}</Quick>
+                  ))}
+                  {step === "scan" && (scanTick >= 3 ? (
+                    <Quick primary onClick={() => setStep("amount")}>Continue — set this week's amount</Quick>
+                  ) : (
+                    <Quick onClick={() => setScanTick(3)}>Show scan results now</Quick>
+                  ))}
+                  {step === "amount" && (<>
+                    {[10, 20, 30, 50].map((n) => (
+                      <Quick key={n} primary={n === 50} onClick={() => answerAmount(n)}>{gbp(n)}{n === 50 ? " · usual" : ""}</Quick>
+                    ))}
+                    <Quick onClick={() => setCustomMode("amount")}>Custom amount</Quick>
+                  </>)}
+                  {step === "target" && (<>
+                    {[10, 20, 50].map((n) => (
+                      <Quick key={n} primary={n === 20} onClick={() => answerTarget(n)}>+{gbp(n)} by Friday</Quick>
+                    ))}
+                    <Quick onClick={() => setCustomMode("target")}>Custom target</Quick>
+                  </>)}
+                  {step === "guardian" && [8, 15, 25].map((n) => (
+                    <Quick key={n} primary={n === 15} onClick={() => answerGuardian(n)}>
+                      {n}%{n === 8 ? " · tight guard" : n === 15 ? " · balanced" : " · more room"}
+                    </Quick>
+                  ))}
+                  {step === "permission" && (<>
+                    <Quick primary onClick={() => {
+                      void (async () => {
+                        if (token && journeyId) {
+                          await apiPost("/api/captain/advance", token, { action: "simulation", journey_id: journeyId });
+                        }
+                        setFleetDone(0);
+                        setStep("fleet");
+                      })();
+                    }}>Yes — wake Simulator Bot &amp; Eyes Boat</Quick>
+                    <Quick onClick={() => setStep("declined")}>Not yet</Quick>
+                  </>)}
+                  {step === "declined" && (<>
+                    <Quick primary onClick={() => {
+                      void (async () => {
+                        if (token && journeyId) {
+                          await apiPost("/api/captain/advance", token, { action: "simulation", journey_id: journeyId });
+                        }
+                        setFleetDone(0);
+                        setStep("fleet");
+                      })();
+                    }}>Ready now — wake them</Quick>
+                    <Quick onClick={startAgain}>Re-plot journey</Quick>
+                  </>)}
+                </div>
+              )}
+            </div>
+          )}
+          {step === "idle" && (
+            <div className="border-t border-white/10 px-5 py-4 sm:px-7">
+              <button onClick={fire} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-6 py-3 text-base font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
+                <Flame size={18} strokeWidth={2.6} /> FIRE — talk to the Captain
+              </button>
+            </div>
+          )}
+          {(step === "fleet" || step === "result") && paused && (
+            <div className="border-t border-white/10 px-5 py-4 sm:px-7">
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="text-sm font-extrabold text-[var(--warn)]">Journey paused at {STAGES[activeStage]} — saved exactly here.</p>
+                <button type="button" data-testid="captain-resume-footer" onClick={() => void resumeJourney()} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-2.5 text-sm font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)]">
+                  <Play size={15} strokeWidth={3} /> Continue / Resume
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* ledger */}
+        <section className="mt-5 rounded-3xl border border-[var(--line)] bg-[var(--panel)] p-6 sm:p-7">
+          <div className="flex flex-wrap items-center gap-3">
+            <h2 className="font-display flex items-center gap-2 text-lg font-black"><LineChart size={19} className="text-[var(--gold)]" /> TFC Ledger</h2>
+            <span className="text-sm font-bold text-[var(--muted)]">{available} available · {heldTotal} held</span>
+            <div className="ml-auto">
+              {confirmReset ? (
+                <span className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-bold">Clear wallet, ledger &amp; journey?</span>
+                  <button onClick={resetPrototype} className="rounded-full bg-[var(--bad)] px-4 py-2 text-sm font-black text-[var(--navy)]">Confirm reset</button>
+                  <button onClick={() => setConfirmReset(false)} className="rounded-full bg-white/10 px-4 py-2 text-sm font-extrabold">Cancel</button>
+                </span>
+              ) : (
+                <button onClick={() => setConfirmReset(true)} className="flex items-center gap-2 rounded-full bg-white/10 px-4 py-2 text-sm font-extrabold transition hover:bg-white/20">
+                  <Trash2 size={15} /> Reset prototype data
+                </button>
+              )}
+            </div>
+          </div>
+          {ledger.length === 0 ? (
+            <p className="mt-4 text-sm font-semibold text-[var(--muted)]">No TFC movements yet — buy a pack or place holds and every movement lands here.</p>
+          ) : (
+            <ul className="mt-4 divide-y divide-white/10">
+              {[...ledger].reverse().map((e) => (
+                <li key={e.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-3">
+                  <span className={`rounded-full px-2.5 py-1 text-[11px] font-black tracking-wide ${e.amount >= 0 ? "bg-[var(--good)]/15 text-[var(--good)]" : "bg-[var(--gold)]/15 text-[var(--gold-2)]"}`}>
+                    {e.type.toUpperCase()}
+                  </span>
+                  <span className="min-w-0 flex-1 text-sm font-bold [overflow-wrap:anywhere]">{e.label}</span>
+                  <span className="text-xs font-bold text-[var(--muted)]">{e.time}</span>
+                  <span className={`font-display w-24 text-right text-base font-black ${e.amount >= 0 ? "text-[var(--good)]" : "text-[var(--gold-2)]"}`}>
+                    {e.amount >= 0 ? "+" : "−"}{Math.abs(e.amount)} TFC
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="mt-5 border-t border-white/10 pt-4 text-xs font-semibold leading-relaxed text-[var(--muted)]">
+            Paper trading disclosure: PAPER / SIMULATOR only — not live exchange execution.
+            TFC packs use Stripe test mode until billing goes live. No guaranteed returns.
+            Trading capital stays in your own exchange account; TradeFlow never holds it.
+          </p>
+        </section>
+      </main>
+    </div>
+  );
+}
+
+function Captain({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="rise flex items-start gap-3">
+      <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--gold)] text-[var(--navy)]"><Bot size={19} strokeWidth={2.4} /></span>
+      <p className="max-w-xl rounded-3xl rounded-tl-md bg-[var(--navy)] px-5 py-3.5 text-[15px] font-semibold leading-relaxed [overflow-wrap:anywhere]">{children}</p>
+    </div>
+  );
+}
+
+function User({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="rise flex justify-end">
+      <p className="max-w-[85%] rounded-3xl rounded-br-md bg-[var(--gold)] px-5 py-3 text-[15px] font-extrabold text-[var(--navy)] [overflow-wrap:anywhere]">{children}</p>
+    </div>
+  );
+}
+
+function Quick({
+  children,
+  onClick,
+  primary,
+  testId,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  primary?: boolean;
+  testId?: string;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={onClick}
+      className={`rounded-full px-5 py-3 text-sm font-extrabold transition active:scale-[0.97] ${
+        primary
+          ? "bg-[var(--gold)] text-[var(--navy)] hover:bg-[var(--gold-2)]"
+          : "border border-[var(--line)] bg-[var(--navy)] hover:border-[var(--gold)] hover:text-[var(--gold-2)]"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function BotGroup({ title, bots }: { title: string; bots: string[] }) {
+  return (
+    <div className="rounded-2xl bg-white/5 p-3.5">
+      <p className="text-xs font-black tracking-wide text-[var(--gold)]">{title}</p>
+      <ul className="mt-1.5 space-y-1">
+        {bots.map((b) => <li key={b} className="text-sm font-bold">{b}</li>)}
+      </ul>
+    </div>
+  );
+}

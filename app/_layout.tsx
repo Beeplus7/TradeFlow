@@ -15,6 +15,7 @@ import {
 } from '@expo-google-fonts/inter';
 import { JetBrainsMono_400Regular } from '@expo-google-fonts/jetbrains-mono';
 import { AuthProvider } from '../src/lib/auth/AuthProvider';
+import { initClientSentry } from '../src/lib/monitoring/sentry';
 import { colors } from '../src/theme/colors';
 
 export default function RootLayout() {
@@ -28,7 +29,9 @@ export default function RootLayout() {
     JetBrainsMono_400Regular,
   });
 
-  useEffect(() => {}, [fontsLoaded]);
+  useEffect(() => {
+    initClientSentry();
+  }, [fontsLoaded]);
 
   if (!fontsLoaded) {
     return (
@@ -54,6 +57,7 @@ export default function RootLayout() {
         <Stack.Screen name="readiness" />
         <Stack.Screen name="marketing-suite" />
         <Stack.Screen name="dashboard-preview" />
+        <Stack.Screen name="plug-play-dashboard" />
         <Stack.Screen name="app" options={{ headerShown: false }} />
       </Stack>
     </AuthProvider>

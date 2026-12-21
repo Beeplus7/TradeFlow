@@ -1,4 +1,9 @@
-import { readMemberToken, fetchMemberProfile, saveMemberOnboarding } from '../auth/memberDesk';
+import {
+  readMemberToken,
+  fetchMemberProfile,
+  saveMemberOnboarding,
+  saveMemberDisplayName,
+} from '../auth/memberDesk';
 import { assertSupabase } from '../supabase';
 import type {
   ExchangeMode,
@@ -84,6 +89,34 @@ export async function saveOnboarding(input: {
       onboarding_complete: true,
       updated_at: new Date().toISOString(),
     })
+    .select('*')
+    .single();
+  if (error) throw error;
+  return data as Profile;
+}
+
+export async function updateProfileDisplayName(userId: string, displayName: string): Promise<Profile> {
+  const trimmed = displayName.trim();
+  if (!trimmed) throw new Error('Display name required');
+  const memberToken = readMemberToken();
+  if (memberToken) {
+    const ok = await saveMemberDisplayName(memberToken, trimmed);
+    if (!ok) throw new Error('Could not save display name on TradFlow API');
+    const raw = await fetchMemberProfile(memberToken);
+    if (!raw) throw new Error('Profile missing after save');
+    return mapMemberProfile(userId, raw);
+  }
+  const supabase = assertSupabase();
+  const initials = trimmed
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+  const { data, error } = await supabase
+    .from('profiles')
+    .update({ display_name: trimmed, avatar_initials: initials, updated_at: new Date().toISOString() })
+    .eq('id', userId)
     .select('*')
     .single();
   if (error) throw error;

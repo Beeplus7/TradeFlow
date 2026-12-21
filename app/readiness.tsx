@@ -80,10 +80,22 @@ const PHASES: Phase[] = [
     ],
   },
   {
-    title: 'E · Infra · Deploy · Domain',
-    pct: 98,
+    title: 'F · Production gates (honest)',
+    pct: 58,
     items: [
-      { id: 'sb', label: 'Supabase project + migrations', pct: 100, status: 'DONE', note: 'dvjawpbnjyjnjzktyrwp' },
+      { id: 'cap-schema', label: 'Captain + TFC schema', pct: 100, status: 'DONE', note: 'captain_schema READY when migration applied' },
+      { id: 'cap-api', label: 'Captain / UPRM → member APIs', pct: 95, status: 'DONE', note: 'Member Bearer · artifact POST /actions → 410 JSON' },
+      { id: 'sec-rot', label: 'Security key rotation', pct: 0, status: 'BLOCKED', note: 'Rotate Supabase secret after chat exposure' },
+      { id: 'backup', label: 'Backup / PITR gate', pct: 0, status: 'BLOCKED', note: 'Documented backup before live billing' },
+      { id: 'oauth-pub', label: 'Google OAuth production', pct: 40, status: 'WIP', note: 'Testing audience — add test users' },
+      { id: 'stripe-live', label: 'Stripe live mode', pct: 0, status: 'TODO', note: 'Test mode only on tradflow.online' },
+    ],
+  },
+  {
+    title: 'E · Infra · Deploy · Domain',
+    pct: 92,
+    items: [
+      { id: 'sb', label: 'Supabase project + migrations', pct: 100, status: 'DONE', note: 'wexjbubhgeldxmnkqvrb' },
       { id: 'gh', label: 'GitHub Beeplus7/TradeFlow main', pct: 100, status: 'DONE', note: 'Pushed 9 Nov 2026' },
       { id: 'vps-slot', label: 'VPS isolation slot 3030/4100', pct: 100, status: 'DONE', note: '87.106.103.43 · /var/www/tradeflow' },
       { id: 'export', label: 'Expo web export + PM2 online', pct: 100, status: 'DONE', note: 'tradeflow-web/api/worker · healthz green' },
@@ -95,9 +107,24 @@ const PHASES: Phase[] = [
   },
 ];
 
-const OVERALL = Math.round(
+const BUILD_SCORE = Math.round(
   PHASES.reduce((a, p) => a + p.pct, 0) / PHASES.length,
 );
+
+type LiveGates = {
+  captain_schema?: string;
+  security_rotation?: string;
+  backup?: string;
+  stripe_mode?: string;
+  oauth_google?: string;
+  live_exchange?: boolean;
+  staged_beta?: boolean;
+  production_complete?: boolean;
+  blocked_gates?: string[];
+  backup_proof_at?: string | null;
+  security_rotated_at?: string | null;
+  note?: string | null;
+};
 
 function statusColor(s: Status) {
   if (s === 'DONE') return colors.ready;
@@ -109,20 +136,40 @@ function statusColor(s: Status) {
 export default function ProductionReadinessPage() {
   const { width } = useWindowDimensions();
   const [shown, setShown] = useState(0);
+  const [liveGates, setLiveGates] = useState<LiveGates | null>(null);
+  const [apiStamp, setApiStamp] = useState<string | null>(null);
   const pad = width >= 1100 ? 48 : width >= 720 ? 28 : 16;
   const scanStamp = useMemo(() => new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC', []);
+
+  const publicMeter = useMemo(() => {
+    if (!liveGates) return BUILD_SCORE;
+    if (liveGates.production_complete) return Math.min(BUILD_SCORE, 92);
+    const blocked = liveGates.blocked_gates?.length ?? 1;
+    return Math.max(48, Math.min(BUILD_SCORE, 78 - blocked * 4));
+  }, [liveGates]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    void fetch(`${window.location.origin}/api/readiness`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (j?.gates) setLiveGates(j.gates as LiveGates);
+        if (j?.scanned_at) setApiStamp(String(j.scanned_at).slice(0, 16).replace('T', ' '));
+      })
+      .catch(() => setLiveGates(null));
+  }, []);
 
   useEffect(() => {
     let n = 0;
     const id = setInterval(() => {
       n += 2;
-      if (n >= OVERALL) {
-        setShown(OVERALL);
+      if (n >= publicMeter) {
+        setShown(publicMeter);
         clearInterval(id);
       } else setShown(n);
     }, 16);
     return () => clearInterval(id);
-  }, []);
+  }, [publicMeter]);
 
   return (
     <MarketingShell>
@@ -130,15 +177,61 @@ export default function ProductionReadinessPage() {
         <Text style={styles.kicker}>PRODUCTION READINESS · LIVE SCAN</Text>
         <Text style={styles.title}>TradFlow OS readiness</Text>
         <Text style={styles.sub}>
-          Host target tradflow.online · scanned {scanStamp} · overall {shown}%
+          {liveGates?.production_complete ? 'Release candidate' : 'Staged beta'} · tradflow.online · UI scan{' '}
+          {scanStamp} · API {apiStamp ? `${apiStamp} UTC` : 'loading…'} · build map {BUILD_SCORE}%
         </Text>
 
         <View style={styles.meterWrap}>
           <View style={styles.meterTrack}>
             <View style={[styles.meterFill, { width: `${shown}%` as `${number}%` }]} />
           </View>
-          <Text style={styles.meterLabel}>{shown}% production-ready</Text>
+          <Text style={styles.meterLabel}>
+            {liveGates?.production_complete ? `${shown}% gates green` : `${shown}% — not production complete`}
+          </Text>
         </View>
+
+        {liveGates ? (
+          <View style={styles.phase}>
+            <View style={styles.phaseHead}>
+              <Text style={styles.phaseTitle}>Live gates (/api/readiness)</Text>
+              <Text style={styles.phasePct}>{liveGates.staged_beta ? 'BETA' : 'GO'}</Text>
+            </View>
+            {[
+              ['captain_schema', liveGates.captain_schema],
+              ['security_rotation', liveGates.security_rotation],
+              ['backup', liveGates.backup],
+              ['stripe_mode', liveGates.stripe_mode],
+              ['oauth_google', liveGates.oauth_google],
+              ['live_exchange', liveGates.live_exchange ? 'on' : 'false'],
+            ].map(([k, v]) => {
+              const s = String(v);
+              const st: Status =
+                s === 'BLOCKED' || s === 'PENDING'
+                  ? 'BLOCKED'
+                  : s === 'READY' || s === 'PASS' || s === 'test' || s === 'false'
+                    ? 'DONE'
+                    : s === 'production'
+                      ? 'WIP'
+                      : 'WIP';
+              return (
+              <View key={String(k)} style={styles.row}>
+                <View style={styles.rowMain}>
+                  <Text style={styles.rowLabel}>{k}</Text>
+                </View>
+                <View style={styles.rowMeta}>
+                  <Text style={[styles.badge, { color: statusColor(st) }]}>{s}</Text>
+                </View>
+              </View>
+              );
+            })}
+            {liveGates.note ? <Text style={styles.rowNote}>{liveGates.note}</Text> : null}
+            {liveGates.blocked_gates?.length ? (
+              <Text style={styles.rowLeft}>Blocked: {liveGates.blocked_gates.join(', ')}</Text>
+            ) : null}
+          </View>
+        ) : (
+          <Text style={styles.rowNote}>Loading live gates from /api/readiness…</Text>
+        )}
 
         <View style={styles.actions}>
           <Link href="/scorecard" asChild>

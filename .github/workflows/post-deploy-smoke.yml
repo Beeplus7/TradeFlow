@@ -1,0 +1,41 @@
+name: Post-deploy smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: Production base URL
+        required: true
+        default: https://tradflow.online
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Curl health and readiness
+        env:
+          BASE: ${{ inputs.base_url }}
+        run: |
+          set -euo pipefail
+          curl -sfS "$BASE/healthz" -o /dev/null -w 'healthz %{http_code}\n'
+          curl -sfS "$BASE/api/health" -o /dev/null -w 'api_health %{http_code}\n'
+          curl -sfS "$BASE/api/readiness" -o /tmp/readiness.json -w 'api_readiness %{http_code}\n'
+          node -e "
+            const fs=require('fs');
+            const j=JSON.parse(fs.readFileSync('/tmp/readiness.json','utf8'));
+            if(!j.gates) { console.error('FAIL: missing gates object'); process.exit(1); }
+            const required=['captain_schema','security_rotation','backup','stripe_mode','oauth_google'];
+            for (const k of required) {
+              if (!(k in j.gates)) { console.error('FAIL missing gate', k); process.exit(1); }
+            }
+            console.log('PASS readiness_gates', JSON.stringify(j.gates));
+          "
+          curl -sfS "$BASE/dashboard-preview" -o /dev/null -w 'dashboard_preview %{http_code}\n'
+          code=$(curl -sS -o /tmp/actions.json -w '%{http_code}' -X POST \
+            "$BASE/artifacts/tradeflow-captain-ignition/actions" \
+            -H 'content-type: application/json' -d '{}')
+          echo "actions_post $code"
+          test "$code" = "410"
+          rg -q 'artifact_actions_removed' /tmp/actions.json
+          echo PASS post_deploy_smoke

@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-build-scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Lint and typecheck
+        run: npm run lint
+
+      - name: Build Captain Ignition
+        run: npm run build:captain-ignition
+
+      - name: Build UPRM dashboard
+        run: npm run build:uprm-dashboard
+
+      - name: Secret pattern scan (no values printed)
+        run: |
+          set -e
+          ! rg -l 'sb_secret_|sk_live_|BEGIN (RSA |OPENSSH )?PRIVATE KEY' \
+            dist public/artifacts captain-ignition/src uprm-dashboard app server \
+            --glob '!node_modules' 2>/dev/null || (echo 'FAIL: secret-like pattern in tree' && exit 1)
+          echo 'PASS secret_scan'
+
+      - name: Kill-switch path audit
+        run: |
+          set -e
+          if rg -n '/api/bots/kill-switch' captain-ignition uprm-dashboard station app server src \
+            --glob '!node_modules' --glob '!public/**' 2>/dev/null; then
+            echo 'FAIL: deprecated /api/bots/kill-switch in source'
+            exit 1
+          fi
+          echo 'PASS kill_switch_path_grep'
+
+      - name: RLS scripts (when Supabase CI secrets configured)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ] || [ -z "$SUPABASE_PUBLISHABLE_KEY" ]; then
+            echo 'SKIP rls_tests — add SUPABASE_* repo secrets for full RLS in CI'
+            exit 0
+          fi
+          node server/scripts/tradeflow-captain-rls-test.mjs | tee /tmp/captain-rls.txt
+          rg '^PASS captain_rls_summary: complete' /tmp/captain-rls.txt
+          node server/scripts/tradeflow-rls-signup-test.mjs | tee /tmp/signup-rls.txt
+          rg '"pass":true' /tmp/signup-rls.txt | head -3
+
+      - name: TFC proof (webhook idempotency dry, optional Stripe webhook secret)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SECRET_KEY" ]; then
+            echo 'SKIP tfc_proof — Supabase CI secrets not set'
+            exit 0
+          fi
+          node server/scripts/tradeflow-tfc-proof.mjs | tee /tmp/tfc-proof.txt
+          rg 'PASS tfc_proof_summary: complete' /tmp/tfc-proof.txt

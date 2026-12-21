@@ -1,3 +1,8 @@
+/**
+ * DEPRECATED for TFC wallet credit — canonical: https://tradflow.online/api/stripe/webhook
+ * Retained for legacy subscription checkout.session.completed → billing_prefs only.
+ * Remove Stripe Dashboard endpoint targeting this URL when subscriptions are fully on VPS.
+ */
 import { serve } from 'https://deno.land/std@0.224.0/http/server.ts';
 import Stripe from 'https://esm.sh/stripe@17.7.0?target=deno';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';

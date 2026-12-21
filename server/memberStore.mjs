@@ -36,6 +36,34 @@ function memberSecret(email) {
   return `${process.env.TRADEFLOW_CAPTAIN_PASSWORD || 'tradflow'}:${email.toLowerCase()}`;
 }
 
+export function ensureMemberRecordForSupabaseUser(supabaseUser) {
+  const email = String(supabaseUser.email || '').trim().toLowerCase();
+  if (!email) return { ok: false, error: 'email_missing' };
+  const store = readStore();
+  let user = store.users[email];
+  if (!user) {
+    const displayName =
+      supabaseUser.user_metadata?.full_name ||
+      supabaseUser.user_metadata?.display_name ||
+      email.split('@')[0];
+    user = {
+      email,
+      passwordHash: hashPassword(crypto.randomBytes(32).toString('hex'), email),
+      displayName,
+      onboardingComplete: false,
+      createdAt: new Date().toISOString(),
+      supabaseUserId: supabaseUser.id,
+    };
+    store.users[email] = user;
+    writeStore(store);
+  } else if (!user.supabaseUserId) {
+    user.supabaseUserId = supabaseUser.id;
+    store.users[email] = user;
+    writeStore(store);
+  }
+  return { ok: true, email, user };
+}
+
 export function issueMemberToken(email) {
   const payload = Buffer.from(
     JSON.stringify({
@@ -167,6 +195,20 @@ export async function linkMemberSupabase(email, password) {
 export function getMemberProfile(email) {
   const store = readStore();
   return store.users[email.toLowerCase()] || null;
+}
+
+export function saveMemberDisplayName(email, displayName) {
+  const normalized = email.trim().toLowerCase();
+  const name = String(displayName || '').trim();
+  if (!name) return { ok: false, error: 'display_name_required' };
+  const store = readStore();
+  const user = store.users[normalized];
+  if (!user) return { ok: false, error: 'not_found' };
+  user.displayName = name;
+  user.updatedAt = new Date().toISOString();
+  store.users[normalized] = user;
+  writeStore(store);
+  return { ok: true, profile: publicProfile(user), supabaseUserId: user.supabaseUserId ?? null };
 }
 
 export async function saveMemberOnboarding(email, input) {
