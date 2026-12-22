@@ -101,10 +101,12 @@ export function ControlPad() {
     if (!readMemberToken()) return;
     try {
       const params = new URLSearchParams(window.location.search);
-      const selected =
+      const selectedJourneyId =
         params.get('journey') || window.localStorage.getItem('tradeflow_selected_journey');
       const desk = await authed(
-        selected ? `/api/uprm/desk?journey=${encodeURIComponent(selected)}` : '/api/uprm/desk',
+        selectedJourneyId
+          ? `/api/uprm/desk?journey=${encodeURIComponent(selectedJourneyId)}`
+          : '/api/uprm/desk',
       );
       const selected = desk?.analytical?.selected_journey ?? desk?.analytical?.journeys?.[0];
       if (selected) {
