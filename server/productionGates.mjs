@@ -1,13 +1,9 @@
 import { captainSchemaReady } from './captainSchema.mjs';
 import { stripeBillingStatus, stripeMode } from './stripeReadiness.mjs';
+import { memberSaltState } from './memberStore.mjs';
+import { backupAgeStatus, newerProofAt, readBackupProof } from './backupProof.mjs';
 
-function backupAgeStatus(proofAt) {
-  if (!proofAt) return { backup_age_hours: null, backup_age_alert: true };
-  const at = Date.parse(proofAt);
-  if (!Number.isFinite(at)) return { backup_age_hours: null, backup_age_alert: true };
-  const backup_age_hours = Math.round((Date.now() - at) / 36e5);
-  return { backup_age_hours, backup_age_alert: backup_age_hours > 24 };
-}
+export { backupAgeStatus };
 
 function gateFromEnv(name, fallback = 'BLOCKED') {
   const v = process.env[name];
@@ -40,12 +36,16 @@ export async function loadProductionGates(sb) {
 
   const security = gateFromEnv('TRADEFLOW_GATE_SECURITY_ROTATION', 'BLOCKED');
   const backup = gateFromEnv('TRADEFLOW_GATE_BACKUP', 'BLOCKED');
-  const backupProofAt = process.env.TRADEFLOW_GATE_BACKUP_PROOF_AT?.trim() || null;
+  const envProofAt = process.env.TRADEFLOW_GATE_BACKUP_PROOF_AT?.trim() || null;
+  const fileProof = readBackupProof();
+  const backupProofAt = newerProofAt(fileProof?.proof_at || null, envProofAt);
   const securityProofAt = process.env.TRADEFLOW_GATE_SECURITY_ROTATED_AT?.trim() || null;
 
   const oauth = googleOauthGate();
   const liveExchange = false;
   const backupAge = backupAgeStatus(backup === 'PASS' ? backupProofAt : null);
+  const saltState = memberSaltState();
+  const production = String(process.env.NODE_ENV || '').trim() === 'production';
 
   const red = [];
   if (security !== 'PASS') red.push('security_rotation');
@@ -53,6 +53,7 @@ export async function loadProductionGates(sb) {
   if (!schemaReady) red.push('captain_schema');
   if (secretMode === 'live') red.push('stripe_live');
   if (oauth !== 'production') red.push('oauth_production');
+  if (production && saltState !== 'set') red.push('member_salt');
 
   return {
     captain_schema: schemaReady ? 'READY' : 'PENDING',
@@ -62,6 +63,7 @@ export async function loadProductionGates(sb) {
     backup_proof_at: backup === 'PASS' ? backupProofAt : null,
     backup_age_hours: backupAge.backup_age_hours,
     backup_age_alert: backupAge.backup_age_alert,
+    member_salt: saltState,
     stripe_mode: secretMode === 'live' ? 'live' : secretMode === 'test' ? 'test' : secretMode,
     stripe_checkout: billing.checkout_ready ? 'ready' : 'missing',
     oauth_google: oauth,

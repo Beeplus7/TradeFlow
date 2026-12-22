@@ -54,6 +54,11 @@ npm run build:uprm-dashboard
 echo "==> Export web"
 npm run export:web
 
+COMMIT="$(git rev-parse --short HEAD)"
+BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+printf '{"commit":"%s","built_at":"%s"}\n' "$COMMIT" "$BUILT_AT" > server/build-info.json
+echo "==> Build info commit ${COMMIT}"
+
 echo "==> Ensure remote dirs"
 "${SSH_BASE[@]}" "${VPS_USER}@${VPS_HOST}" "mkdir -p '$VPS_DEPLOY_PATH' /var/log/tradeflow /etc/nginx/sites-available"
 
@@ -66,6 +71,7 @@ rsync -az --delete \
   --exclude .env.* \
   --exclude '!.env.example' \
   --exclude data/ \
+  --exclude backups/ \
   -e "$RSYNC_SSH" \
   "$ROOT/" "${VPS_USER}@${VPS_HOST}:${VPS_DEPLOY_PATH}/"
 
@@ -117,9 +123,7 @@ source .env.production
 set +a
 pm2 start deploy/ecosystem.config.cjs
 pm2 save
-curl -sf http://127.0.0.1:3030/healthz
-curl -sf http://127.0.0.1:4100/api/health
-echo
+node server/scripts/tradeflow-wait-health.mjs --commit '$COMMIT' --tries 30 --delay-ms 2000
 echo 'Local probes OK'
 REMOTE
 

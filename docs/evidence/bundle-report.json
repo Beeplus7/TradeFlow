@@ -1,0 +1,755 @@
+{
+  "generated_at": "2026-12-22T08:07:58.916Z",
+  "files": {
+    "[day]-79f3348c9abf128217482c3bc002b0be.js": {
+      "bytes": 5045,
+      "gzip_bytes": 1946,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 5045
+        }
+      ]
+    },
+    "__common-9243e37e67d9763f600e3e61243483b6.js": {
+      "bytes": 359158,
+      "gzip_bytes": 90817,
+      "module_count": 109,
+      "top10": [
+        {
+          "label": ".well-known/jwks.js",
+          "bytes": 68503
+        },
+        {
+          "label": "metro-module",
+          "bytes": 25222
+        },
+        {
+          "label": "metro-module",
+          "bytes": 24346
+        },
+        {
+          "label": "metro-module",
+          "bytes": 17036
+        },
+        {
+          "label": "metro-module",
+          "bytes": 11360
+        },
+        {
+          "label": "supabase-js",
+          "bytes": 11169
+        },
+        {
+          "label": "metro-module",
+          "bytes": 10428
+        },
+        {
+          "label": "metro-module",
+          "bytes": 10224
+        },
+        {
+          "label": "metro-module",
+          "bytes": 9910
+        },
+        {
+          "label": "supabase-js",
+          "bytes": 9193
+        }
+      ]
+    },
+    "__expo-metro-runtime-8c088df87a31e4e6accd81c554ec290d.js": {
+      "bytes": 3751,
+      "gzip_bytes": 1551,
+      "module_count": 0,
+      "top10": []
+    },
+    "_layout-14adb0ace28aba0b2b489c087a4a8fff.js": {
+      "bytes": 68206,
+      "gzip_bytes": 18249,
+      "module_count": 93,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 13130
+        },
+        {
+          "label": "metro-module",
+          "bytes": 4397
+        },
+        {
+          "label": "metro-module",
+          "bytes": 3653
+        },
+        {
+          "label": "metro-module",
+          "bytes": 3147
+        },
+        {
+          "label": "metro-module",
+          "bytes": 2567
+        },
+        {
+          "label": "metro-module",
+          "bytes": 2438
+        },
+        {
+          "label": "metro-module",
+          "bytes": 2391
+        },
+        {
+          "label": "metro-module",
+          "bytes": 2360
+        },
+        {
+          "label": "metro-module",
+          "bytes": 2358
+        },
+        {
+          "label": "metro-module",
+          "bytes": 2301
+        }
+      ]
+    },
+    "_layout-c6efa9a329b96d1ef17e077a12624e74.js": {
+      "bytes": 1115,
+      "gzip_bytes": 462,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 1115
+        }
+      ]
+    },
+    "about-71841fc23de5c587cfb6ef6a82cfa7b1.js": {
+      "bytes": 284,
+      "gzip_bytes": 225,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 284
+        }
+      ]
+    },
+    "account-79e582e375b98cafa75ae1a321e7a272.js": {
+      "bytes": 15557,
+      "gzip_bytes": 4722,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 15557
+        }
+      ]
+    },
+    "assessment-3966b903dae5cc763523a78189f81f17.js": {
+      "bytes": 6151,
+      "gzip_bytes": 2308,
+      "module_count": 2,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 4330
+        },
+        {
+          "label": "metro-module",
+          "bytes": 1820
+        }
+      ]
+    },
+    "assessment-demo-35776f21e3e3dd06cb73adeb0818b1c5.js": {
+      "bytes": 294,
+      "gzip_bytes": 231,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 294
+        }
+      ]
+    },
+    "billing-f4a2fa473477a1beb8b814451e0e1f61.js": {
+      "bytes": 1959,
+      "gzip_bytes": 981,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 1959
+        }
+      ]
+    },
+    "commonwealth-3734979268b96daa66e5ff9f69bb75a5.js": {
+      "bytes": 3901,
+      "gzip_bytes": 1605,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 3901
+        }
+      ]
+    },
+    "commonwealth-38537238081213723d44f89e6e67ecf4.js": {
+      "bytes": 291,
+      "gzip_bytes": 231,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 291
+        }
+      ]
+    },
+    "connect-9db782574c8c6db70de6db913ad773e5.js": {
+      "bytes": 4752,
+      "gzip_bytes": 1853,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 4752
+        }
+      ]
+    },
+    "dashboard-preview-de491b74776087a4960b210831203685.js": {
+      "bytes": 5563,
+      "gzip_bytes": 2062,
+      "module_count": 3,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 2387
+        },
+        {
+          "label": "trade-journey-screen",
+          "bytes": 1655
+        },
+        {
+          "label": "metro-module",
+          "bytes": 1519
+        }
+      ]
+    },
+    "discipline-43c79a557a6dd90517bc5b9ff1e29b83.js": {
+      "bytes": 7238,
+      "gzip_bytes": 2527,
+      "module_count": 2,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 5178
+        },
+        {
+          "label": "metro-module",
+          "bytes": 2059
+        }
+      ]
+    },
+    "elites-1e540e2c81007706ce1219bec4983890.js": {
+      "bytes": 1798,
+      "gzip_bytes": 946,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 1798
+        }
+      ]
+    },
+    "entry-57b14f0cb00dd277503aa858132beba3.js": {
+      "bytes": 1114244,
+      "gzip_bytes": 294014,
+      "module_count": 748,
+      "top10": [
+        {
+          "label": "react-dom-client.production.js",
+          "bytes": 204324
+        },
+        {
+          "label": "metro-module",
+          "bytes": 27305
+        },
+        {
+          "label": "metro-module",
+          "bytes": 12320
+        },
+        {
+          "label": "metro-module",
+          "bytes": 9960
+        },
+        {
+          "label": "metro-module",
+          "bytes": 9462
+        },
+        {
+          "label": "expo-router",
+          "bytes": 8786
+        },
+        {
+          "label": "metro-module",
+          "bytes": 8494
+        },
+        {
+          "label": "react.production.js",
+          "bytes": 8025
+        },
+        {
+          "label": "metro-module",
+          "bytes": 7849
+        },
+        {
+          "label": "./_layout.tsx",
+          "bytes": 7811
+        }
+      ]
+    },
+    "execute-d39bcf3722b438870161ac424d6a8d17.js": {
+      "bytes": 9089,
+      "gzip_bytes": 3020,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 9089
+        }
+      ]
+    },
+    "finance-3b429f4dad01f4a0888c96fba64d99e8.js": {
+      "bytes": 3111,
+      "gzip_bytes": 1421,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 3111
+        }
+      ]
+    },
+    "guardian-a4fbf61eaea8811314cbfc7cc64fb755.js": {
+      "bytes": 5998,
+      "gzip_bytes": 2180,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 5998
+        }
+      ]
+    },
+    "history-26f58350fcc1e78b47afd3e8f6bfa439.js": {
+      "bytes": 2728,
+      "gzip_bytes": 1236,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 2728
+        }
+      ]
+    },
+    "how-it-works-406bdc1ef261c8082f3f92815baf08e8.js": {
+      "bytes": 291,
+      "gzip_bytes": 232,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 291
+        }
+      ]
+    },
+    "index-02f7f1c688407519f68495ec5e910069.js": {
+      "bytes": 4395,
+      "gzip_bytes": 1729,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 4395
+        }
+      ]
+    },
+    "index-1615aa4583a64a628e398dac38a6ce11.js": {
+      "bytes": 279,
+      "gzip_bytes": 221,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 279
+        }
+      ]
+    },
+    "index-38aaac6891656aa60d84d2e0749c905e.js": {
+      "bytes": 4293,
+      "gzip_bytes": 1893,
+      "module_count": 2,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 2924
+        },
+        {
+          "label": "metro-module",
+          "bytes": 1368
+        }
+      ]
+    },
+    "index-925dd5841710a51dc964525fa264b99d.js": {
+      "bytes": 10366,
+      "gzip_bytes": 2830,
+      "module_count": 2,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 8994
+        },
+        {
+          "label": "metro-module",
+          "bytes": 1371
+        }
+      ]
+    },
+    "intelligence-3e59fc8b5e682808c8184b6a4e3f9993.js": {
+      "bytes": 3502,
+      "gzip_bytes": 1483,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 3502
+        }
+      ]
+    },
+    "legacy-4f3b687f0a99ffd62de7d022c554d639.js": {
+      "bytes": 6504,
+      "gzip_bytes": 2479,
+      "module_count": 2,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 4622
+        },
+        {
+          "label": "metro-module",
+          "bytes": 1881
+        }
+      ]
+    },
+    "legal-e41ce73dd05f0a9ff5aa3e19974390fc.js": {
+      "bytes": 284,
+      "gzip_bytes": 224,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 284
+        }
+      ]
+    },
+    "login-00c687d7218a3143b8d710a5882ca5aa.js": {
+      "bytes": 8405,
+      "gzip_bytes": 2687,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 8405
+        }
+      ]
+    },
+    "mailbox-6ad263c85ccacd3d5637f58e3f94de2f.js": {
+      "bytes": 4564,
+      "gzip_bytes": 1761,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "trade-journey-screen",
+          "bytes": 4564
+        }
+      ]
+    },
+    "manifesto-2791c31c3c7cd4d9bcc4060d1a7600ea.js": {
+      "bytes": 288,
+      "gzip_bytes": 227,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 288
+        }
+      ]
+    },
+    "marketing-suite-484f4fb1f947c8b3eba971295b399eb5.js": {
+      "bytes": 257,
+      "gzip_bytes": 205,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 257
+        }
+      ]
+    },
+    "nudges-5e582fb3115f9262e83a2bc9136e27f2.js": {
+      "bytes": 2521,
+      "gzip_bytes": 1191,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 2521
+        }
+      ]
+    },
+    "onboarding-741f0e366e7b683d3bf5771a9b3c3898.js": {
+      "bytes": 12924,
+      "gzip_bytes": 3885,
+      "module_count": 3,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 10499
+        },
+        {
+          "label": "metro-module",
+          "bytes": 2239
+        },
+        {
+          "label": "metro-module",
+          "bytes": 184
+        }
+      ]
+    },
+    "payment-confirm-ffeaac3e0685ce61b9b1d18dadc225cc.js": {
+      "bytes": 5025,
+      "gzip_bytes": 2054,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "trade-journey-screen",
+          "bytes": 5025
+        }
+      ]
+    },
+    "plug-play-dashboard-9a5ccdfcca9363b6d1deb57181886e89.js": {
+      "bytes": 1413,
+      "gzip_bytes": 712,
+      "module_count": 2,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 822
+        },
+        {
+          "label": "metro-module",
+          "bytes": 590
+        }
+      ]
+    },
+    "portfolio-40693dd3b41033b11aea61541bebcfe9.js": {
+      "bytes": 2613,
+      "gzip_bytes": 1216,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 2613
+        }
+      ]
+    },
+    "pricing-f5d11ca2179239c8cb05a0a0a3f81955.js": {
+      "bytes": 286,
+      "gzip_bytes": 226,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 286
+        }
+      ]
+    },
+    "privacy-dbaf4326f6170ac5df04ba12ae1fc227.js": {
+      "bytes": 1949,
+      "gzip_bytes": 1001,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 1949
+        }
+      ]
+    },
+    "profile-e488d074581f0309b640b071586032eb.js": {
+      "bytes": 284,
+      "gzip_bytes": 223,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 284
+        }
+      ]
+    },
+    "readiness-6b7ad881674b4b3fe89a2cafd5586979.js": {
+      "bytes": 11221,
+      "gzip_bytes": 3918,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 11221
+        }
+      ]
+    },
+    "recoup-8cb2ac6b89d489f648f8fa9a3e76b328.js": {
+      "bytes": 4451,
+      "gzip_bytes": 1809,
+      "module_count": 2,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 3347
+        },
+        {
+          "label": "metro-module",
+          "bytes": 1103
+        }
+      ]
+    },
+    "scorecard-88e818e570d6753d4bb109f0355e956c.js": {
+      "bytes": 9190,
+      "gzip_bytes": 2892,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 9190
+        }
+      ]
+    },
+    "settings-6c60116e315441e24ead6befc1b45a15.js": {
+      "bytes": 450,
+      "gzip_bytes": 311,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 450
+        }
+      ]
+    },
+    "simulator-509019a8e2a378c4eea3302366c7fffe.js": {
+      "bytes": 6546,
+      "gzip_bytes": 2332,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 6546
+        }
+      ]
+    },
+    "station-ee13b57b6e9feb3d19418081c061a5b6.js": {
+      "bytes": 1914,
+      "gzip_bytes": 856,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 1914
+        }
+      ]
+    },
+    "support-51c576d8fce26abd9ff231a5702fe0d4.js": {
+      "bytes": 6948,
+      "gzip_bytes": 2590,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "trade-journey-screen",
+          "bytes": 6948
+        }
+      ]
+    },
+    "support-8c51a8fa7ca2e7a0ef99bb903b007df4.js": {
+      "bytes": 2010,
+      "gzip_bytes": 987,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 2010
+        }
+      ]
+    },
+    "terms-7392fb5d283872fe819ee27380c4e4b1.js": {
+      "bytes": 1852,
+      "gzip_bytes": 948,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 1852
+        }
+      ]
+    },
+    "trade-journey-4e92674f5784670aab1796284f645ee8.js": {
+      "bytes": 3728,
+      "gzip_bytes": 1554,
+      "module_count": 2,
+      "top10": [
+        {
+          "label": "trade-journey-screen",
+          "bytes": 1943
+        },
+        {
+          "label": "CaptainIgnitionFrame",
+          "bytes": 1784
+        }
+      ]
+    },
+    "tribe-f42ddfd6fc9ac64651397c94d2c0afca.js": {
+      "bytes": 1692,
+      "gzip_bytes": 907,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 1692
+        }
+      ]
+    },
+    "uprm-e029d57185a37a55e8cb4814dc27a1a8.js": {
+      "bytes": 4442,
+      "gzip_bytes": 1731,
+      "module_count": 1,
+      "top10": [
+        {
+          "label": "metro-module",
+          "bytes": 4442
+        }
+      ]
+    }
+  },
+  "first_load": {
+    "note": "HTML first scripts plus trade-journey route chunk plus Captain iframe JS. Captain is not inside the trade-journey chunk.",
+    "runtime": "__expo-metro-runtime-8c088df87a31e4e6accd81c554ec290d.js",
+    "common": "__common-9243e37e67d9763f600e3e61243483b6.js",
+    "entry": "entry-57b14f0cb00dd277503aa858132beba3.js",
+    "trade_journey": "trade-journey-4e92674f5784670aab1796284f645ee8.js",
+    "captain": {
+      "name": "artifacts/tradeflow-captain-ignition/assets/index.js",
+      "bytes": 293028,
+      "gzip_bytes": 87185
+    },
+    "raw_bytes": 1773909,
+    "gzip_bytes": 475121,
+    "trade_journey_initial_bytes": 3728,
+    "entry_bytes": 1114244
+  }
+}

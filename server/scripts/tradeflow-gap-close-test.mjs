@@ -255,6 +255,8 @@ record('stripe-mode', mode === 'test', `stripe secret mode is ${mode}. Checkout 
 
 const savedBackup = process.env.TRADEFLOW_GATE_BACKUP;
 const savedProof = process.env.TRADEFLOW_GATE_BACKUP_PROOF_AT;
+const savedProofFile = process.env.TRADEFLOW_BACKUP_PROOF_FILE;
+process.env.TRADEFLOW_BACKUP_PROOF_FILE = path.join(os.tmpdir(), 'tradeflow-missing-proof.json');
 process.env.TRADEFLOW_GATE_BACKUP = 'PASS';
 process.env.TRADEFLOW_GATE_BACKUP_PROOF_AT = '2020-01-01T00:00:00Z';
 const stale = await loadProductionGates(null);
@@ -264,6 +266,8 @@ if (savedBackup == null) delete process.env.TRADEFLOW_GATE_BACKUP;
 else process.env.TRADEFLOW_GATE_BACKUP = savedBackup;
 if (savedProof == null) delete process.env.TRADEFLOW_GATE_BACKUP_PROOF_AT;
 else process.env.TRADEFLOW_GATE_BACKUP_PROOF_AT = savedProof;
+if (savedProofFile == null) delete process.env.TRADEFLOW_BACKUP_PROOF_FILE;
+else process.env.TRADEFLOW_BACKUP_PROOF_FILE = savedProofFile;
 record('backup-age', stale.backup_age_alert === true && fresh.backup_age_alert === false, `stale alert=${stale.backup_age_alert} fresh alert=${fresh.backup_age_alert}`);
 
 let api;

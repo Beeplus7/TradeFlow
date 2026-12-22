@@ -2,6 +2,7 @@
  * TradeFlow worker — heartbeat + scheduled Admin Command OS monitor checks.
  */
 import { adminRunMonitor } from './adminCommand.mjs';
+import { backupAgeStatus, newerProofAt, readBackupProof } from './backupProof.mjs';
 
 const INTERVAL_MS = 60_000;
 const MONITOR_EVERY_MS = 5 * 60_000;
@@ -13,6 +14,10 @@ console.log(
 
 const tick = async () => {
   console.log(`tradeflow-worker heartbeat ${new Date().toISOString()}`);
+  const fileProof = readBackupProof();
+  const proofAt = newerProofAt(fileProof?.proof_at || null, process.env.TRADEFLOW_GATE_BACKUP_PROOF_AT?.trim() || null);
+  const age = backupAgeStatus(proofAt);
+  console.log(`tradeflow-worker backup_age_hours=${age.backup_age_hours ?? 'none'} backup_age_alert=${age.backup_age_alert}`);
   if (Date.now() - lastMonitor < MONITOR_EVERY_MS) return;
   lastMonitor = Date.now();
   try {

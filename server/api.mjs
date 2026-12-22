@@ -47,6 +47,7 @@ import {
   setMemberPassword,
   verifyMemberToken,
   getMemberSupabaseUserId,
+  memberSaltState,
 } from './memberStore.mjs';
 import {
   advanceCaptain,
@@ -1303,4 +1304,10 @@ server.on('clientError', (err, socket) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`tradeflow-api listening on http://${HOST}:${PORT}`);
+  if (String(process.env.NODE_ENV || '').trim() === 'production') {
+    const saltState = memberSaltState();
+    if (saltState !== 'set') {
+      logError('member_salt_not_set', { member_salt: saltState });
+    }
+  }
 });

@@ -9,6 +9,14 @@ const STORE_PATH = path.join(DATA_DIR, 'members.json');
 
 const SALT = process.env.TRADEFLOW_MEMBER_SALT || 'tradflow-member-v1';
 
+/** missing | default | set. Never returns the salt value. */
+export function memberSaltState() {
+  const raw = process.env.TRADEFLOW_MEMBER_SALT;
+  if (!raw || !String(raw).trim()) return 'missing';
+  if (String(raw) === SALT && String(raw) === 'tradflow-member-v1') return 'default';
+  return 'set';
+}
+
 function ensureStore() {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });

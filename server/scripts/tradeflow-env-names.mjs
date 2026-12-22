@@ -12,7 +12,6 @@ const EXPECTED = [
   'EXPO_PUBLIC_SUPABASE_ANON_KEY',
   'STRIPE_SECRET_KEY',
   'STRIPE_WEBHOOK_SECRET',
-  'STRIPE_TFC_WEBHOOK_SECRET',
   'EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY',
   'TRADEFLOW_ADMIN_EMAILS',
   'TRADEFLOW_MEMBER_SALT',
@@ -40,12 +39,14 @@ else if (stripe) stripeMode = 'unrecognised_prefix';
 const webhookPresent = Boolean(
   String(process.env.STRIPE_WEBHOOK_SECRET || process.env.STRIPE_TFC_WEBHOOK_SECRET || '').trim(),
 );
+const webhookAliasPresent = Boolean(String(process.env.STRIPE_TFC_WEBHOOK_SECRET || '').trim());
 
 console.log(JSON.stringify({
   present,
   missing,
   stripe_mode: stripeMode,
   stripe_webhook_secret_present: webhookPresent,
+  stripe_tfc_webhook_secret_alias: webhookAliasPresent ? 'present' : 'optional_fallback',
   note: stripeMode === 'test'
     ? 'Test secret is present on this host. Staged beta expects that. Do not switch it to live from this script.'
     : stripeMode === 'live'

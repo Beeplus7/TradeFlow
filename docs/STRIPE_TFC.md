@@ -9,7 +9,7 @@
 2. **Developers → Webhooks → Add endpoint:**
    - URL: `https://tradflow.online/api/stripe/webhook`
    - Events: `checkout.session.completed` (TFC packs)
-   - Copy signing secret into VPS env: `STRIPE_WEBHOOK_SECRET` (or `STRIPE_TFC_WEBHOOK_SECRET`)
+   - Copy signing secret into VPS env: `STRIPE_WEBHOOK_SECRET`. `STRIPE_TFC_WEBHOOK_SECRET` is an optional alias for the same endpoint, not a second required secret.
 3. **Disable or remove** any second endpoint pointing at Supabase Edge for TFC pack checkout, to avoid double delivery.
 
 ## TFC pack checkout

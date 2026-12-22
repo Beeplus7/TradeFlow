@@ -6,7 +6,6 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { securityHeaders } from './httpSecurity.mjs';
 import { serviceMeta } from './buildMeta.mjs';
 import { staticMissKind } from './staticFiles.mjs';
 
@@ -41,7 +40,6 @@ function send(res, code, body, type = 'text/plain; charset=utf-8') {
   res.writeHead(code, {
     'Content-Type': type,
     'Cache-Control': cache,
-    ...securityHeaders(),
   });
   res.end(body);
 }
