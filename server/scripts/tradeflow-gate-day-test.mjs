@@ -208,10 +208,28 @@ record(
     && app.includes('Keep scanning')
     && app.includes('captain-gate-approval')
     && app.includes('Date set when gate opens')
+    && app.includes('Journey Day 1–5')
+    && app.includes('by Day 5')
+    && !app.includes('by Friday')
+    && !app.includes('Journey Mon–Fri')
     && explainer.includes('Plan feasibility')
     && explainer.includes('Market strength')
-    && explainer.includes('not backdated') || explainer.includes('Dates are not backdated'),
+    && (explainer.includes('not backdated') || explainer.includes('Dates are not backdated')),
   'UI maps Day 1-5, HOLD waiting dates, sub-scores, and approval card',
+);
+
+record(
+  'approve-writes-date-columns-only',
+  gateScan.includes('day1_date: generated.day1_date')
+    && gateScan.includes('legacy_date: generated.legacy_date')
+    && !gateScan.includes('same_day_day1'),
+  'approval writes Day 1-5 date columns only',
+);
+
+record(
+  'legacy-holds-route-approves',
+  api.includes('approveAssessmentGate(userId, journeyId)'),
+  'legacy TFC holds route goes through gate approval',
 );
 
 record(

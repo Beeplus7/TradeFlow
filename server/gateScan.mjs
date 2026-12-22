@@ -53,6 +53,14 @@ async function writeScanHistory(sb, journey, scored, scan, gateStatus) {
 async function notifyGate(userId, journey, title, body) {
   try {
     const { createNotification } = await import('./notifications.mjs');
+    let emailTo = null;
+    try {
+      const sb = getServiceSupabase();
+      const { data: authUser } = await sb.auth.admin.getUserById(userId);
+      emailTo = authUser?.user?.email || null;
+    } catch {
+      emailTo = null;
+    }
     await createNotification({
       userId,
       category: 'journey',
@@ -60,6 +68,10 @@ async function notifyGate(userId, journey, title, body) {
       body,
       href: '/app/trade-journey',
       metadata: { journey_id: journey.id, gate_status: journey.gate_status },
+      emailTo,
+      emailSubject: title,
+      emailHtml: `<p>${body}</p><p>Open Trade Journey to review the Assessment gate. Paper only.</p>`,
+      emailText: `${title}\n${body}`,
     });
   } catch {
     /* non-blocking */
@@ -209,7 +221,15 @@ export async function approveAssessmentGate(userId, journeyId) {
   const holds = await placeTfcHolds(userId, journeyId, journey.amount_gbp);
   if (!holds.ok) return holds;
 
-  const dates = generateJourneyDates(new Date(), journey.market || 'crypto');
+  const generated = generateJourneyDates(new Date(), journey.market || 'crypto');
+  const dates = {
+    day1_date: generated.day1_date,
+    day2_date: generated.day2_date,
+    day3_date: generated.day3_date,
+    day4_date: generated.day4_date,
+    day5_date: generated.day5_date,
+    legacy_date: generated.legacy_date,
+  };
   const { data, error } = await sb
     .from('captain_journeys')
     .update({

@@ -362,7 +362,7 @@ export async function advanceCaptain(userId, body) {
       source: 'paper_simulator',
       completed_at: new Date().toISOString(),
       go_pct: 68,
-      note: 'Mon–Fri paper path simulated — not a guarantee of live results',
+      note: 'Day 1 to Day 5 paper path simulated — not a guarantee of live results',
     };
     const { data, error } = await sb.rpc('advance_captain_stage', {
       p_user_id: userId,

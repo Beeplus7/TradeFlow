@@ -90,7 +90,7 @@ try {
       await amountBtn.click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(600);
     }
-    const targetBtn = wizard.getByRole('button', { name: /\+£20 by Friday/i }).first();
+    const targetBtn = wizard.getByRole('button', { name: /\+£20 by (Friday|Day 5)/i }).first();
     if (await targetBtn.count()) {
       await targetBtn.click({ timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(600);

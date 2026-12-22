@@ -43,18 +43,18 @@ const FLEET = [
   { name: "Eyes Boat", role: "Scanning the water for movement", icon: Eye },
   { name: "Elite Tracker", role: "Tracking the strongest names", icon: Crosshair },
   { name: "Alpha Scanner", role: "Checking for an edge", icon: Radar },
-  { name: "Simulator Bot", role: "Running your paper journey Mon–Fri", icon: FlaskConical },
+  { name: "Simulator Bot", role: "Running your paper journey Day 1 to Day 5", icon: FlaskConical },
   { name: "Assessment Bot", role: "Scoring feasibility, GO / NO-GO", icon: ClipboardCheck },
 ];
 const ALL_BOTS = [
   { name: "Eyes Boat", group: "Data", duty: "Scanning what is trading now", standby: false },
   { name: "Elite Tracker", group: "Data", duty: "Tracking elite wallet activity", standby: false },
   { name: "Alpha Scanner", group: "Data", duty: "Checking for an edge", standby: false },
-  { name: "Journey Execution", group: "Execution", duty: "Runs the Mon–Fri paper journey", standby: false },
+  { name: "Journey Execution", group: "Execution", duty: "Runs the Day 1 to Day 5 paper journey", standby: false },
   { name: "Discipline Coach", group: "Protection", duty: "Keeps the plan, stops chasing", standby: false },
   { name: "Guardian", group: "Protection", duty: "Pauses at your drawdown threshold", standby: false },
-  { name: "Simulator Bot", group: "Standby after Monday", duty: "Woken to re-check the route", standby: true },
-  { name: "Assessment Bot", group: "Standby after Monday", duty: "Woken to re-score GO / NO-GO", standby: true },
+  { name: "Simulator Bot", group: "Standby after Day 1", duty: "Woken to re-check the route", standby: true },
+  { name: "Assessment Bot", group: "Standby after Day 1", duty: "Woken to re-score GO / NO-GO", standby: true },
 ];
 
 /* Prototype scan data — PAPER/SIMULATOR only, not real live prices. */
@@ -167,7 +167,7 @@ export default function App() {
   const [firePaused, setFirePaused] = useState(false);
   const [panel, setPanel] = useState<Panel>("");
   const [scanTick, setScanTick] = useState(0);
-  const [dayIndex, setDayIndex] = useState(0); // 0 Mon … 4 Fri, 5 Legacy/UPRM
+  const [dayIndex, setDayIndex] = useState(0); // 0 Day 1 … 4 Day 5, 5 Legacy/Cash-out
   const [history, setHistory] = useState<History>(null);
   const [killSwitch, setKillSwitch] = useState(false);
   const [botOn, setBotOn] = useState<Record<string, boolean>>(() =>
@@ -326,9 +326,9 @@ export default function App() {
       : step === "guardian" ? "Guardian threshold being set before simulation."
       : step === "permission" ? "Waiting for your permission to wake Simulator Bot & Eyes Boat."
       : step === "declined" ? "Fleet asleep — no TFC moved. Wake them when ready."
-      : step === "fleet" ? (fleetDone >= 4 ? "Assessment Bot scoring feasibility, GO / NO-GO…" : "Simulator Bot running your paper journey Mon–Fri…")
+      : step === "fleet" ? (fleetDone >= 4 ? "Assessment Bot scoring feasibility, GO / NO-GO…" : "Simulator Bot running your paper journey Day 1 to Day 5…")
       : holdsPlaced
-        ? dayIndex >= 5 ? "Legacy/UPRM — journey complete, results banked to your record." : `${STAGES[5 + dayIndex]} — paper journey running, daily cap ${gbp(split.journey / 5)}, Guardian at ${answers.guardian}%.`
+        ? dayIndex >= 5 ? "Legacy/Cash-out — journey complete, results banked to your record." : `${STAGES[5 + dayIndex]} — paper journey running, daily cap ${gbp(split.journey / 5)}, Guardian at ${answers.guardian}%.`
         : gateStatus === "awaiting_approval"
           ? "Assessment gate OPEN AWAITING APPROVAL — approve within 12 hours. Trading does not start until you approve."
           : "Assessment HOLD — Date set when gate opens. Keep scanning, pause, or re-plan.";
@@ -995,7 +995,7 @@ export default function App() {
 
             {panel === "pad" && (
               <div className="rise mt-3 rounded-2xl bg-[var(--navy)] p-4 sm:p-5">
-                <p className="text-sm font-extrabold">TradeFlow Pad — 8 bots, 6 active Mon–Fri, 2 on standby</p>
+                <p className="text-sm font-extrabold">TradeFlow Pad — 8 bots, 6 active Day 1 to Day 5, 2 on standby</p>
                 <p className="mt-0.5 text-xs font-semibold text-[var(--muted)]">Fire or pause a bot pad (prototype status only — paper system).</p>
                 <ul className="mt-3 grid gap-2.5 sm:grid-cols-2">
                   {ALL_BOTS.map((b) => {
@@ -1005,7 +1005,7 @@ export default function App() {
                         <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${on ? "stage-blink bg-[var(--good)]" : "bg-white/30"}`} />
                         <span className="min-w-0 flex-1">
                           <span className="block text-sm font-extrabold">{b.name} <span className="text-[11px] font-bold text-[var(--gold)]">{b.group.toUpperCase()}</span></span>
-                          <span className="block text-xs font-semibold text-[var(--muted)]">{b.duty} · {on ? (b.standby ? "Fired from standby" : "Active Mon–Fri") : b.standby ? "On standby" : "Paused"}</span>
+                          <span className="block text-xs font-semibold text-[var(--muted)]">{b.duty} · {on ? (b.standby ? "Fired from standby" : "Active Day 1–5") : b.standby ? "On standby" : "Paused"}</span>
                         </span>
                         <button
                           onClick={() => setBotOn((s) => ({ ...s, [b.name]: !on }))}
@@ -1037,7 +1037,7 @@ export default function App() {
                   <div className="rounded-2xl bg-white/5 p-3.5">
                     <p className="text-[11px] font-black tracking-widest text-[var(--muted)]">DAILY CAP</p>
                     <p className="font-display mt-1 text-xl font-black">{gbp(split.journey / 5)} / day</p>
-                    <p className="text-xs font-semibold text-[var(--muted)]">{gbp(split.journey)} journey hold across Mon–Fri</p>
+                    <p className="text-xs font-semibold text-[var(--muted)]">{gbp(split.journey)} journey hold across Day 1 to Day 5</p>
                   </div>
                 </div>
                 <div className="mt-3 flex flex-wrap items-center gap-3 rounded-2xl bg-white/5 p-3.5">
@@ -1164,7 +1164,7 @@ export default function App() {
             {["target", "guardian", "permission", "declined", "fleet", "result"].includes(step) && (
               <Captain>And what return are you hoping for, and by when? Be honest — I'll tell you straight if it's realistic.</Captain>
             )}
-            {["guardian", "permission", "declined", "fleet", "result"].includes(step) && <User>+{gbp(answers.target)} by Friday</User>}
+            {["guardian", "permission", "declined", "fleet", "result"].includes(step) && <User>+{gbp(answers.target)} by Day 5</User>}
 
             {["guardian", "permission", "declined", "fleet", "result"].includes(step) && (
               <Captain>Set the Guardian threshold — the drawdown level where protection steps in and pauses the journey.</Captain>
@@ -1174,7 +1174,7 @@ export default function App() {
             {["permission", "declined", "fleet", "result"].includes(step) && (
               <Captain>
                 Permission to wake the Simulator Bot and Eyes Boat? They'll run a paper simulation of a {gbp(answers.amount)} {answers.market} journey
-                aiming for +{gbp(answers.target)} by Friday, and check whether it's actually possible in that time. Paper only — nothing real moves.
+                aiming for +{gbp(answers.target)} by Day 5, and check whether it's actually possible in that time. Paper only — nothing real moves.
               </Captain>
             )}
             {["fleet", "result"].includes(step) && <User>Yes — wake them up</User>}
@@ -1210,7 +1210,7 @@ export default function App() {
             {step === "result" && (
               <>
                 <Captain>
-                  Reports are in. Here's the collated picture for {gbp(answers.amount)} on {answers.market}, targeting +{gbp(answers.target)} by Friday
+                  Reports are in. Here's the collated picture for {gbp(answers.amount)} on {answers.market}, targeting +{gbp(answers.target)} by Day 5
                   with the Guardian at {answers.guardian}%. Read it before you commit any TFC.
                 </Captain>
                 <div className="rise ml-0 max-w-3xl rounded-3xl border border-[var(--line)] bg-[var(--navy)] p-5 sm:ml-12 sm:p-6">
@@ -1248,7 +1248,7 @@ export default function App() {
                   <div className="mt-3 space-y-3">
                     {[
                       { label: "Simulator", pct: 10, amt: split.simulator, desc: "Paper journey runs first, proves the route", color: "#7dd3fc" },
-                      { label: "Journey Mon–Fri", pct: 70, amt: split.journey, desc: `${gbp(split.journey / 5)} per day, Monday to Friday`, color: "var(--gold)" },
+                      { label: "Journey Day 1–5", pct: 70, amt: split.journey, desc: `${gbp(split.journey / 5)} per day, Day 1 to Day 5`, color: "var(--gold)" },
                       { label: "Safety reserve", pct: 20, amt: split.safety, desc: "Held back, untouched unless the Guardian calls", color: "var(--good)" },
                     ].map((s) => (
                       <div key={s.label}>
@@ -1264,7 +1264,7 @@ export default function App() {
                   </div>
 
                   {/* bots */}
-                  <h3 className="mt-6 text-xs font-extrabold tracking-widest text-[var(--muted)]">BOT ALLOCATION — 8 TOTAL, 6 ACTIVE MON–FRI</h3>
+                  <h3 className="mt-6 text-xs font-extrabold tracking-widest text-[var(--muted)]">BOT ALLOCATION — 8 TOTAL, 6 ACTIVE DAY 1–5</h3>
                   <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
                     <BotGroup title="3 · Data" bots={["Eyes Boat", "Elite Tracker", "Alpha Scanner"]} />
                     <BotGroup title="1 · Execution" bots={["Journey Execution"]} />
@@ -1272,7 +1272,7 @@ export default function App() {
                   </div>
                   <p className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-[var(--muted)]">
                     <LifeBuoy size={14} className="shrink-0 text-[var(--gold)]" />
-                    2 on standby after Monday: Assessment Bot and Simulator Bot, woken only if the plan needs re-checking.
+                    2 on standby after Day 1: Assessment Bot and Simulator Bot, woken only if the plan needs re-checking.
                   </p>
 
                   {/* days */}
@@ -1320,7 +1320,7 @@ export default function App() {
                       </div>
                     ) : holdsPlaced ? (
                       <div>
-                        <p className="flex items-center gap-2 text-base font-extrabold text-[var(--good)]"><Check size={19} strokeWidth={3} /> TFC holds placed — paper journey {dayIndex >= 5 ? "complete, banked to Legacy/UPRM" : `on ${STAGES[5 + dayIndex]}`}.</p>
+                        <p className="flex items-center gap-2 text-base font-extrabold text-[var(--good)]"><Check size={19} strokeWidth={3} /> TFC holds placed — paper journey {dayIndex >= 5 ? "complete, banked to Legacy/Cash-out" : `on ${STAGES[5 + dayIndex]}`}.</p>
                         <p className="mt-1 text-sm font-semibold text-[var(--muted)]">
                           {split.simulator} TFC simulator · {split.journey} TFC journey · {split.safety} TFC safety. Wallet now shows {available} available, {heldTotal} held.
                         </p>
@@ -1420,7 +1420,7 @@ export default function App() {
                   </>)}
                   {step === "target" && (<>
                     {[10, 20, 50].map((n) => (
-                      <Quick key={n} primary={n === 20} onClick={() => answerTarget(n)}>+{gbp(n)} by Friday</Quick>
+                      <Quick key={n} primary={n === 20} onClick={() => answerTarget(n)}>+{gbp(n)} by Day 5</Quick>
                     ))}
                     <Quick onClick={() => setCustomMode("target")}>Custom target</Quick>
                   </>)}

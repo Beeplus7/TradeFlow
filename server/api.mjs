@@ -58,7 +58,6 @@ import {
   loadCaptainContext,
   pauseCaptain,
   pauseJourneyByIdCaptain,
-  placeTfcHolds,
   recordCaptainBotFire,
   resumeCaptain,
   resumeJourneyByIdCaptain,
@@ -729,7 +728,7 @@ async function handleApiRequest(req, res) {
       if (!journeyId || !amount) {
         return json(req, res, 400, { ok: false, error: 'journey_id_and_amount_required' });
       }
-      const result = await placeTfcHolds(userId, journeyId, amount);
+      const result = await approveAssessmentGate(userId, journeyId);
       const code = result.ok ? 200 : result.error === 'insufficient_tfc' ? 402 : 409;
       return json(req, res, code, result);
     } catch {
