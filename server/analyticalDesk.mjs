@@ -53,7 +53,7 @@ function buildAnalyticalSummary(j) {
   const target = Number(j.target_return_gbp ?? 0);
   const dep = j.deployment || {};
   const sim = j.simulation_result || {};
-  const score = Number(j.assessment_score ?? 68);
+  const score = Number(j.assessment_score ?? 0);
   const feas = j.feasibility || 'Tight';
   const guardian = Number(j.guardian_threshold ?? 15);
   const dailyCap =

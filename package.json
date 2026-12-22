@@ -50,6 +50,7 @@
     "test:tfc-quote": "node server/scripts/tradeflow-tfc-quote-test.mjs",
     "test:gaps": "node server/scripts/tradeflow-gap-close-test.mjs",
     "test:cleanup": "node server/scripts/tradeflow-cleanup-test.mjs",
+    "test:captain-explainer": "node server/scripts/tradeflow-captain-explainer-test.mjs",
     "report:bundle": "node server/scripts/tradeflow-bundle-report.mjs",
     "lint": "npm run typecheck && node --check server/api.mjs && node --check server/uprmDesk.mjs && node --check server/botSupabase.mjs && node --check server/captainIgnition.mjs && node --check server/tfcStripe.mjs && node --check server/tfcModel.mjs && node --check server/notifications.mjs && node --check server/mailer.mjs && node --check server/adminAuth.mjs && node --check server/adminCommand.mjs && node --check server/captainSchema.mjs && node --check server/stripeReadiness.mjs && npm run test:tfc-quote",
     "typecheck": "tsc --noEmit",

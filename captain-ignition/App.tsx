@@ -8,6 +8,7 @@ import {
 import { apiGet, apiPost } from "./api";
 import { useMemberToken, waitForMemberToken } from "./memberBridge";
 import {
+  explainerStageForJourney,
   holdsPlacedFromJourney,
   journeyToAnswers,
   journeyToUiStep,
@@ -16,6 +17,9 @@ import {
   type UiStep,
   type WalletPayload,
 } from "./journeyUi";
+import { StageExplainer, seenStageKey } from "./StageExplainer";
+import { buildGuardianExplainer, buildStageExplainer } from "./stageExplainers";
+import { ASSESSMENT_GATE, assessmentGate, stageIndex, stageLabel } from "./stageModel";
 import type { LedgerEntry } from "./types";
 
 type Step = UiStep;
@@ -117,7 +121,10 @@ export default function App() {
   const [step, setStep] = useState<Step>("idle");
   journeyIdRef.current = journeyId;
   stepRef.current = step;
-  const [answers, setAnswers] = useState<Answers>({ market: "", amount: 50, target: 20, guardian: 15 });
+  const [answers, setAnswers] = useState<Answers>({ market: "", amount: 0, target: 0, guardian: 15 });
+  const [currentStage, setCurrentStage] = useState("ignition");
+  const [assessmentScore, setAssessmentScore] = useState(0);
+  const [explainerRepeat, setExplainerRepeat] = useState(false);
   const [holdsPlaced, setHoldsPlaced] = useState(false);
   const [fleetDone, setFleetDone] = useState(0);
   const [customMode, setCustomMode] = useState<"" | "amount" | "target">("");
@@ -155,10 +162,22 @@ export default function App() {
 
   const hydrateJourney = useCallback((j: ApiJourney) => {
     setJourneyId(j.id);
-    setAnswers(journeyToAnswers(j));
+    const mapped = journeyToAnswers(j);
+    setAnswers({ market: mapped.market, amount: mapped.amount, target: mapped.target, guardian: mapped.guardian });
+    setCurrentStage(String(j.current_stage || "ignition"));
+    setAssessmentScore(Number(j.assessment_score ?? mapped.score ?? 0));
     setStep(journeyToUiStep(j));
     setPaused(j.status === "paused");
     setHoldsPlaced(holdsPlacedFromJourney(j));
+    const stage = String(j.current_stage || "ignition");
+    try {
+      const key = seenStageKey(j.id, stage);
+      const seen = window.sessionStorage.getItem(key) === "1";
+      setExplainerRepeat(seen || j.status === "paused");
+      window.sessionStorage.setItem(key, "1");
+    } catch {
+      setExplainerRepeat(j.status === "paused");
+    }
     const dep = j.deployment as { journey?: number } | undefined;
     if (dep?.journey) {
       setHeld({
@@ -168,6 +187,7 @@ export default function App() {
       });
     }
     if ((j.scan_result as { items?: unknown[] })?.items?.length) setScanTick(3);
+    else setScanTick(0);
   }, []);
 
   const syncProduction = useCallback(async () => {
@@ -226,6 +246,25 @@ export default function App() {
     safety: answers.amount - Math.round(answers.amount * 0.1) - Math.round(answers.amount * 0.7),
   };
   const feas = feasibility(answers.amount, answers.target);
+  const gate = assessmentGate(assessmentScore || feas.score);
+  const explainerStage = currentStage || "ignition";
+  const stageCopy = buildStageExplainer({
+    stage: explainerStage,
+    amount: answers.amount,
+    target: answers.target,
+    guardian: answers.guardian,
+    score: assessmentScore || feas.score,
+    market: answers.market,
+    held: held.simulator + held.journey + held.safety,
+    available,
+  });
+  const guardianCopy = buildGuardianExplainer({
+    stage: explainerStage,
+    amount: answers.amount,
+    target: answers.target,
+    guardian: answers.guardian,
+    score: assessmentScore || feas.score,
+  });
   // Starter fee preview (server recalculates with wallet tier on hold)
   const feePreview = Math.max(500, Math.round(answers.amount * 0.1 * 100));
   const requiredPreview = feePreview + 500;
@@ -233,12 +272,7 @@ export default function App() {
   const scan = scanFor(answers.market);
 
   /* timeline position */
-  const activeStage =
-    step === "idle" || step === "market" ? 0
-    : step === "scan" ? 1
-    : step === "fleet" ? (fleetDone >= 4 ? 3 : 2)
-    : step === "result" ? (holdsPlaced ? 5 + dayIndex : 4)
-    : 2; // amount/target/guardian/permission/declined prepare the simulation
+  const activeStage = stageIndex(currentStage);
   const journeyActive = step !== "idle";
   const statusLine = paused
     ? `Paused at ${STAGES[activeStage]} — your place is saved. Resume whenever you're ready.`
@@ -271,7 +305,10 @@ export default function App() {
       setFleetDone((d) => {
         if (d >= FLEET.length) {
           clearInterval(iv);
-          setTimeout(() => setStep("result"), 650);
+          setTimeout(() => {
+            setCurrentStage("assessment");
+            setStep("result");
+          }, 650);
           return d;
         }
         return d + 1;
@@ -360,6 +397,7 @@ export default function App() {
         const res = await apiPost<{ journey: ApiJourney }>("/api/captain/ignite", active);
         hydrateJourney(res.journey);
         setStep("market");
+        setCurrentStage("ignition");
         setPaused(false);
         setNotice("");
       } catch (e) {
@@ -383,6 +421,8 @@ export default function App() {
     setAnswers((a) => ({ ...a, market: m }));
     setScanTick(0);
     setStep("scan");
+    setCurrentStage("market_scan");
+    setExplainerRepeat(false);
     try {
       await apiPost("/api/captain/advance", token, {
         action: "market",
@@ -393,12 +433,35 @@ export default function App() {
       setNotice(e instanceof Error ? e.message : "market_scan_failed");
     }
   }
+  function continueAfterScan() {
+    if (!(answers.amount > 0)) {
+      setStep("amount");
+      return;
+    }
+    if (!(answers.target > 0)) {
+      setStep("target");
+      return;
+    }
+    if (!(assessmentScore > 0)) {
+      setStep("guardian");
+      return;
+    }
+    const score = assessmentScore || feasibility(answers.amount, answers.target).score;
+    setAssessmentScore(score);
+    setCurrentStage("assessment");
+    setExplainerRepeat(false);
+    setStep(assessmentGate(score).pass ? "permission" : "result");
+  }
   function answerAmount(n: number) { setAnswers((a) => ({ ...a, amount: n })); setCustomMode(""); setStep("target"); }
-  function answerTarget(n: number) { setAnswers((a) => ({ ...a, target: n })); setCustomMode(""); setStep("guardian"); }
+  function answerTarget(n: number) { setAnswers((a) => ({ ...a, target: n })); setCustomMode(""); setStep("guardian"); setExplainerRepeat(false); }
   async function answerGuardian(n: number) {
     if (!token || !journeyId) return;
     setAnswers((a) => ({ ...a, guardian: n }));
-    setStep("permission");
+    const score = feasibility(answers.amount, answers.target).score;
+    setAssessmentScore(score);
+    setCurrentStage("assessment");
+    setExplainerRepeat(false);
+    setStep(assessmentGate(score).pass ? "permission" : "result");
     try {
       await apiPost("/api/captain/advance", token, {
         action: "answers",
@@ -435,6 +498,8 @@ export default function App() {
       if (res.journey) hydrateJourney(res.journey);
       setHoldsPlaced(true);
       setDayIndex(0);
+      setCurrentStage("monday");
+      setExplainerRepeat(false);
       setHistory({
         market: answers.market,
         amount: answers.amount,
@@ -478,7 +543,10 @@ export default function App() {
     setHoldsPlaced(false);
     setDayIndex(0);
     setPaused(false);
-    setAnswers({ market: "", amount: 50, target: 20, guardian: 15 });
+    setAnswers({ market: "", amount: 0, target: 0, guardian: 15 });
+    setCurrentStage("ignition");
+    setAssessmentScore(0);
+    setExplainerRepeat(false);
     setCustomMode("");
     setStep("market");
     setNotice("");
@@ -492,7 +560,10 @@ export default function App() {
     setDayIndex(0);
     setPaused(false);
     setConfirmAbandon(false);
-    setAnswers({ market: "", amount: 50, target: 20, guardian: 15 });
+    setAnswers({ market: "", amount: 0, target: 0, guardian: 15 });
+    setCurrentStage("ignition");
+    setAssessmentScore(0);
+    setExplainerRepeat(false);
     setCustomMode("");
     setStep("idle");
     setNotice("Journey abandoned. Your TFC wallet and ledger history are untouched.");
@@ -502,6 +573,9 @@ export default function App() {
     if (dayIndex >= 5) return;
     const next = dayIndex + 1;
     setDayIndex(next);
+    const nextStage = next >= 5 ? "legacy_uprm" : ["monday", "tuesday", "wednesday", "thursday", "friday"][next];
+    setCurrentStage(nextStage);
+    setExplainerRepeat(false);
     if (next >= 5) {
       rememberJourney("Journey complete — Legacy/UPRM");
       setNotice("Friday complete. Journey banked to Legacy/UPRM in your saved record.");
@@ -680,6 +754,13 @@ export default function App() {
               )}
             </div>
 
+            {step !== "idle" ? (
+              <div className="mt-4 space-y-3">
+                <StageExplainer copy={stageCopy} repeat={explainerRepeat} />
+                {step === "guardian" ? <StageExplainer copy={guardianCopy} repeat={explainerRepeat} /> : null}
+              </div>
+            ) : null}
+
             {/* journey timeline */}
             <div className="mt-4 rounded-2xl bg-[var(--navy)] px-3 py-3 sm:px-4">
               <div className="flex flex-wrap items-center gap-2">
@@ -687,7 +768,10 @@ export default function App() {
                   className="text-[11px] font-black tracking-widest text-[var(--gold)]"
                   data-testid="captain-answers-summary"
                 >
-                  JOURNEY TIMELINE{answers.market ? ` — ${answers.market.toUpperCase()} ${gbp(answers.amount)}` : ""}
+                  JOURNEY TIMELINE{answers.market ? ` — ${answers.market.toUpperCase()} ${gbp(answers.amount)} · target +${gbp(answers.target)}` : ""} · {stageLabel(currentStage)}
+                </p>
+                <p className="sr-only" data-testid="captain-amount-target">
+                  amount £{Number(answers.amount || 0).toFixed(2)} target +£{Number(answers.target || 0).toFixed(2)} stage {stageLabel(currentStage)}
                 </p>
                 {paused && <span className="rounded-full bg-[var(--warn)] px-2.5 py-0.5 text-[11px] font-black tracking-wide text-[var(--navy)]">PAUSED</span>}
                 <div className="ml-auto flex flex-wrap gap-2">
@@ -883,7 +967,7 @@ export default function App() {
             ) : (
               <>
                 <Captain>Hello, how are you? {greetingHistory}</Captain>
-                <Captain>What are you trading with today?</Captain>
+                {step === "market" ? <Captain>What are you trading with today?</Captain> : null}
               </>
             )}
             {answers.market && step !== "market" && step !== "idle" && <User>{answers.market}</User>}
@@ -897,7 +981,7 @@ export default function App() {
             )}
 
             {step === "scan" && scanTick >= 3 && (
-              <div className="rise ml-0 max-w-2xl rounded-3xl border border-[var(--line)] bg-[var(--navy)] p-5 sm:ml-12">
+              <div className="rise ml-0 max-w-2xl rounded-3xl border border-[var(--line)] bg-[var(--navy)] p-5 sm:ml-12" data-testid="captain-scan-result">
                 <div className="flex flex-wrap items-center gap-2">
                   <p className="flex items-center gap-2 text-sm font-black"><Radar size={17} className="text-[var(--gold)]" /> Market Scan — {answers.market}</p>
                   <span className="rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-black tracking-widest text-[var(--muted)]">PAPER/SIMULATOR PROTOTYPE DATA — NOT REAL LIVE PRICES</span>
@@ -932,7 +1016,8 @@ export default function App() {
               </div>
             )}
 
-            {afterScan && <Captain>How much are you deploying this week? Most captains start at £50.</Captain>}
+            {step === "scan" && scanTick >= 3 ? <Captain>Scan is in. Continue to set this week's amount, or pause. No paper size is chosen until you decide.</Captain> : null}
+            {afterScan && <Captain>How much are you deploying this week? Use the amount on this journey, not a default.</Captain>}
             {["target", "guardian", "permission", "declined", "fleet", "result"].includes(step) && <User>{gbp(answers.amount)} this week</User>}
 
             {["target", "guardian", "permission", "declined", "fleet", "result"].includes(step) && (
@@ -1001,11 +1086,11 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="flex items-center gap-2 text-sm font-extrabold"><Gauge size={16} className="text-[var(--gold)]" /> Assessment Bot score</p>
                       <p className="font-display text-2xl font-black" style={{ color: feas.color }}>
-                        {feas.score}% <span className="text-sm">{feas.score >= 50 ? "GO" : "NO-GO"}</span>
+                        {gate.score}% <span className="text-sm">{gate.pass ? "GO" : "HOLD"}</span>
                       </p>
                     </div>
                     <div className="mt-2 h-3 overflow-hidden rounded-full bg-white/10">
-                      <div className="h-full rounded-full transition-all duration-700" style={{ width: `${feas.score}%`, background: feas.color }} />
+                      <div className="h-full rounded-full transition-all duration-700" style={{ width: `${gate.score}%`, background: feas.color }} />
                     </div>
                     <p className="mt-2 text-xs font-semibold text-[var(--muted)]">Simulated score from the paper run. Past simulation is not a promise of any return.</p>
                   </div>
@@ -1061,7 +1146,20 @@ export default function App() {
 
                   {/* commit */}
                   <div className="mt-6 border-t border-white/10 pt-5">
-                    {holdsPlaced ? (
+                    {!gate.pass && !holdsPlaced ? (
+                      <div data-testid="captain-gate-hold">
+                        <p className="text-base font-extrabold text-[var(--bad)]">{gate.reason}</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Advance is blocked. Change the amount or target, or pause. TFC holds stay closed.</p>
+                        <div className="mt-4 flex flex-wrap gap-2.5">
+                          <button disabled className="flex items-center gap-2 rounded-full bg-white/10 px-6 py-3.5 text-base font-black opacity-40">
+                            Advance blocked — score {gate.score}% is under {ASSESSMENT_GATE}%
+                          </button>
+                          <button onClick={startAgain} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
+                            <RotateCcw size={15} /> Re-plot journey
+                          </button>
+                        </div>
+                      </div>
+                    ) : holdsPlaced ? (
                       <div>
                         <p className="flex items-center gap-2 text-base font-extrabold text-[var(--good)]"><Check size={19} strokeWidth={3} /> TFC holds placed — paper journey {dayIndex >= 5 ? "complete, banked to Legacy/UPRM" : `on ${STAGES[5 + dayIndex]}`}.</p>
                         <p className="mt-1 text-sm font-semibold text-[var(--muted)]">
@@ -1120,7 +1218,7 @@ export default function App() {
               {paused ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <p className="text-sm font-extrabold text-[var(--warn)]">Journey paused at {STAGES[activeStage]} — saved. Leave and come back, or resume now.</p>
-                  <button onClick={() => setPaused(false)} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-2.5 text-sm font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)]">
+                  <button type="button" data-testid="captain-resume-footer" onClick={() => void resumeJourney()} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-2.5 text-sm font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)]">
                     <Play size={15} strokeWidth={3} /> Continue / Resume
                   </button>
                 </div>
@@ -1149,7 +1247,7 @@ export default function App() {
                     <Quick key={m} testId={m === "Crypto" ? "captain-wizard-market-crypto" : undefined} onClick={() => answerMarket(m)}>{m === "Let Eyes Boat scan" ? "👁 Let Eyes Boat scan" : m}</Quick>
                   ))}
                   {step === "scan" && (scanTick >= 3 ? (
-                    <Quick primary onClick={() => setStep("amount")}>Continue — set this week's amount</Quick>
+                    <Quick primary testId="captain-scan-continue" onClick={() => continueAfterScan()}>Continue — set this week's amount</Quick>
                   ) : (
                     <Quick onClick={() => setScanTick(3)}>Show scan results now</Quick>
                   ))}
@@ -1172,12 +1270,17 @@ export default function App() {
                   ))}
                   {step === "permission" && (<>
                     <Quick primary onClick={() => {
+                      if (!gate.pass) {
+                        setNotice(gate.reason);
+                        return;
+                      }
                       void (async () => {
                         if (token && journeyId) {
                           await apiPost("/api/captain/advance", token, { action: "simulation", journey_id: journeyId });
                         }
                         setFleetDone(0);
                         setStep("fleet");
+                        setCurrentStage("simulation");
                       })();
                     }}>Yes — wake Simulator Bot &amp; Eyes Boat</Quick>
                     <Quick onClick={() => setStep("declined")}>Not yet</Quick>
@@ -1190,6 +1293,7 @@ export default function App() {
                         }
                         setFleetDone(0);
                         setStep("fleet");
+                        setCurrentStage("simulation");
                       })();
                     }}>Ready now — wake them</Quick>
                     <Quick onClick={startAgain}>Re-plot journey</Quick>

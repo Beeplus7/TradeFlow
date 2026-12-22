@@ -38,6 +38,8 @@ type JourneySnap = {
   stage: number;
   paused: boolean;
   pl: number;
+  amount: number;
+  target: number;
 };
 
 function showOnPath(path: string): boolean {
@@ -107,6 +109,8 @@ export function ControlPad() {
           stage: Number(selected.stage_index) || 0,
           paused: Boolean(selected.paused),
           pl: Number(selected.paper_pl_gbp) || 0,
+          amount: Number(selected.amount_gbp) || 0,
+          target: Number(selected.target_return_gbp) || 0,
         });
       }
       setTfc(Number(desk?.tfc?.available_tfc) || 0);
@@ -197,8 +201,8 @@ export function ControlPad() {
             <Text style={styles.journeyName} numberOfLines={1}>
               {journey ? `${journey.name} · ${stage}` : 'UPRM Home'}
             </Text>
-            <Text style={styles.journeyMeta} numberOfLines={1}>
-              {journey ? `${status} · paper ${pl}` : 'Open the desk'}
+            <Text style={styles.journeyMeta} numberOfLines={1} testID="control-amount-target">
+              {journey ? `${status} · amount £${journey.amount.toFixed(2)} · target +£${journey.target.toFixed(2)} · paper ${pl}` : 'Open the desk'}
             </Text>
           </View>
         </Pressable>

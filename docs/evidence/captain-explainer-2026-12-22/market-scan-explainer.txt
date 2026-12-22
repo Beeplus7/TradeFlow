@@ -1,0 +1,6 @@
+Stage 2 of 11: Market Scan
+Before we risk even paper money, Eyes Boat and Elite Tracker check what is actually moving and where large wallets are positioning. This stops us picking a coin just because it is popular today.
+Trading without a scan is guessing. Signal % is strength in the paper model, not a promise. Elite wallet activity is a clue, not a copy order.
+If no coin passes, we hold instead of forcing a trade. A weak scan does not unlock Simulation.
+Next I will show the scan, then ask you to continue to set amount or pause.
+Journey A amount £10 target +£20 score 31%

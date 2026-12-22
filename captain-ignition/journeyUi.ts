@@ -1,4 +1,5 @@
 import type { LedgerEntry } from './types';
+import { stageIndex } from './stageModel';
 
 export type UiStep =
   | 'idle'
@@ -19,6 +20,7 @@ export type ApiJourney = {
   amount_gbp?: number | null;
   target_return_gbp?: number | null;
   guardian_threshold?: number | null;
+  assessment_score?: number | null;
   current_stage: string;
   scan_result?: Record<string, unknown>;
   simulation_result?: Record<string, unknown>;
@@ -54,44 +56,52 @@ export function mapLedger(rows: WalletPayload['ledger']): LedgerEntry[] {
   }));
 }
 
-/** Map persisted journey row → wizard UI step (refresh-safe). */
+/** Map persisted journey row → wizard UI step (refresh-safe). Stage label comes from current_stage. */
 export function journeyToUiStep(j: ApiJourney | null | undefined): UiStep {
   if (!j) return 'idle';
   const stage = String(j.current_stage || 'ignition');
-  const scanReady = Boolean((j.scan_result as { items?: unknown[] })?.items?.length);
-  const deployed = Boolean((j.deployment as { journey?: number })?.journey);
-  const answers = (j.answers ?? {}) as Record<string, unknown>;
 
   if (stage === 'ignition') return 'market';
-  if (stage === 'market_scan') return scanReady ? 'amount' : 'scan';
+  if (stage === 'market_scan') {
+    // Stay on Market Scan so resume shows the scan explainer and Continue,
+    // even if amount/target were saved later on the same stage.
+    return 'scan';
+  }
   if (stage === 'simulation') return 'fleet';
-  if (stage === 'assessment') return 'permission';
+  if (stage === 'assessment') return 'result';
   if (stage === 'tfc_holds') {
-    if (j.status === 'paused' && !deployed) return 'result';
-    return deployed ? 'result' : 'permission';
+    if (j.status === 'paused' && !holdsPlacedFromJourney(j)) return 'result';
+    return 'result';
   }
   if (DAY_STAGES.has(stage)) return 'result';
-  if (answers.amount != null && answers.target != null && answers.guardian != null) return 'permission';
-  if (j.amount_gbp != null && j.target_return_gbp != null && !j.guardian_threshold) return 'guardian';
-  if (j.amount_gbp != null && !j.target_return_gbp) return 'target';
-  if (j.market && !j.amount_gbp) return 'amount';
   return 'market';
 }
 
 export function journeyToAnswers(j: ApiJourney | null | undefined) {
   const a = (j?.answers ?? {}) as Record<string, number | string>;
+  const marketRaw = String(j?.market || a.market || '');
   return {
-    market: String(j?.market || a.market || '').replace(/^./, (c) => c.toUpperCase()),
-    amount: Number(j?.amount_gbp ?? a.amount ?? 50),
-    target: Number(j?.target_return_gbp ?? a.target ?? 20),
+    market: marketRaw ? marketRaw.replace(/^./, (c) => c.toUpperCase()) : '',
+    amount: Number(j?.amount_gbp ?? a.amount ?? 0),
+    target: Number(j?.target_return_gbp ?? a.target ?? 0),
     guardian: Number(j?.guardian_threshold ?? a.guardian ?? 15),
+    score: Number(j?.assessment_score ?? 0),
+    stageIndex: stageIndex(j?.current_stage),
   };
 }
 
 export function holdsPlacedFromJourney(j: ApiJourney | null | undefined): boolean {
   if (!j) return false;
   return (
-    j.current_stage === 'tfc_holds' &&
+    (j.current_stage === 'tfc_holds' || DAY_STAGES.has(j.current_stage)) &&
     Boolean((j.deployment as { journey?: number })?.journey)
   );
+}
+
+export function explainerStageForJourney(j: ApiJourney | null | undefined, step: UiStep): string {
+  if (j?.current_stage) return String(j.current_stage);
+  if (step === 'scan' || step === 'amount') return 'market_scan';
+  if (step === 'fleet') return 'simulation';
+  if (step === 'permission' || step === 'result') return 'assessment';
+  return 'ignition';
 }
