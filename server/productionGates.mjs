@@ -1,6 +1,14 @@
 import { captainSchemaReady } from './captainSchema.mjs';
 import { stripeBillingStatus, stripeMode } from './stripeReadiness.mjs';
 
+function backupAgeStatus(proofAt) {
+  if (!proofAt) return { backup_age_hours: null, backup_age_alert: true };
+  const at = Date.parse(proofAt);
+  if (!Number.isFinite(at)) return { backup_age_hours: null, backup_age_alert: true };
+  const backup_age_hours = Math.round((Date.now() - at) / 36e5);
+  return { backup_age_hours, backup_age_alert: backup_age_hours > 24 };
+}
+
 function gateFromEnv(name, fallback = 'BLOCKED') {
   const v = process.env[name];
   if (!v) return fallback;
@@ -37,6 +45,7 @@ export async function loadProductionGates(sb) {
 
   const oauth = googleOauthGate();
   const liveExchange = false;
+  const backupAge = backupAgeStatus(backup === 'PASS' ? backupProofAt : null);
 
   const red = [];
   if (security !== 'PASS') red.push('security_rotation');
@@ -51,6 +60,8 @@ export async function loadProductionGates(sb) {
     security_rotated_at: security === 'PASS' ? securityProofAt : null,
     backup,
     backup_proof_at: backup === 'PASS' ? backupProofAt : null,
+    backup_age_hours: backupAge.backup_age_hours,
+    backup_age_alert: backupAge.backup_age_alert,
     stripe_mode: secretMode === 'live' ? 'live' : secretMode === 'test' ? 'test' : secretMode,
     stripe_checkout: billing.checkout_ready ? 'ready' : 'missing',
     oauth_google: oauth,

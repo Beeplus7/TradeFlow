@@ -34,6 +34,7 @@ yarn-error.*
 # local env files
 .env
 .env*.local
+server/build-info.json
 !.env.example
 
 # manual DB dumps (never commit)

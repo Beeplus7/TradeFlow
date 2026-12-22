@@ -52,6 +52,15 @@ export default function App() {
 
   const desk = useAnalyticalDesk(token);
 
+  useEffect(() => {
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data?.type === 'tradeflow_pad_refresh') desk.retry();
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [desk.retry]);
+
   if (!token) {
     const standalone = typeof window !== 'undefined' && window.parent === window;
     return (
@@ -104,5 +113,5 @@ export default function App() {
     );
   }
 
-  return <AnalyticalView desk={desk} production />;
+  return <AnalyticalView desk={desk} production memberToken={token} />;
 }

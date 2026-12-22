@@ -1,0 +1,20 @@
+@import url('https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800;900&family=IBM+Plex+Mono:wght@500;600;700&display=swap');
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+:root{
+  --navy:#0A1931; --navy2:#0E2244; --navy3:#122B55; --panel:#0D2142; --panel2:#10294F;
+  --gold:#D4AF37; --gold2:#F0D27A; --ink:#F4F6FB; --muted:#9FB0CC; --line:rgba(212,175,55,.22);
+  --line2:rgba(159,176,204,.18); --green:#2ED573; --red:#FF4757; --amber:#FFA502; --cyan:#38BDF8;
+  --surface:#081426;
+}
+*{font-style:normal !important; box-sizing:border-box}
+html,body{background:var(--surface); color:var(--ink); font-family:'Archivo',system-ui,sans-serif; margin:0}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace}
+::-webkit-scrollbar{height:8px;width:8px}::-webkit-scrollbar-thumb{background:#24406E;border-radius:99px}::-webkit-scrollbar-track{background:transparent}
+@keyframes blinkdot{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(212,175,55,.7)}50%{opacity:.35;box-shadow:0 0 0 7px rgba(212,175,55,0)}}
+.blink{animation:blinkdot 1.1s infinite}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.rise{animation:rise .35s ease both}
+input,select,textarea{outline:none} input:focus,select:focus,textarea:focus{border-color:var(--gold) !important; box-shadow:0 0 0 3px rgba(212,175,55,.18)}
+button{cursor:pointer} button:disabled{opacity:.45;cursor:not-allowed}

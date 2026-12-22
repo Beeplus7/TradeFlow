@@ -50,6 +50,18 @@ export type UpRmDesk = {
     vault_unlock_at: string;
   };
   paper_mode?: boolean;
+  captain?: {
+    id?: string;
+    current_stage?: string;
+    status?: string;
+    schema_pending?: boolean;
+  } | null;
+  tfc?: {
+    available_tfc: number;
+    held_tfc: number;
+    currency?: string;
+    schema_pending?: boolean;
+  } | null;
   error?: string;
 };
 
@@ -91,6 +103,14 @@ export function useUpRmDesk(token: string | null, origin: string) {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!token) return;
+    const iv = setInterval(() => {
+      load();
+    }, 4000);
+    return () => clearInterval(iv);
+  }, [token, load]);
 
   return { desk, loading, error, retry: load };
 }

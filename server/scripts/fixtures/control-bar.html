@@ -1,0 +1,76 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>TradeFlow control bar fixture</title>
+  <style>
+    html, body { margin: 0; background: #08142a; color: #fff; font: 12px sans-serif; }
+    #fire-page { box-sizing: border-box; padding: 24px 16px 144px; }
+    #notice { margin-top: 12px; max-width: 360px; }
+    [data-pad-dock="1"] {
+      position: fixed; left: 8px; right: 8px; bottom: 8px; height: 72px;
+      display: flex; flex-wrap: nowrap; align-items: center; gap: 10px;
+      padding: 0 12px; border-radius: 18px; border: 1px solid rgba(212,175,55,0.55);
+      background: rgba(8,20,42,0.98); overflow-x: auto; overflow-y: hidden;
+      scrollbar-width: none; -ms-overflow-style: none;
+    }
+    [data-pad-dock="1"]::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    .part { flex: 0 0 auto; height: 36px; line-height: 36px; white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <div id="fire-page">
+    <button id="fire" type="button">FIRE — talk to the Captain</button>
+    <div style="height: 1800px"></div>
+    <p id="notice" data-testid="captain-fire-notice">Sign in on TradeFlow OS — member session was not received. Reload and try FIRE again.</p>
+  </div>
+  <div data-pad-dock="1" id="dock" data-testid="control-dock">
+    <span class="part" data-part="journey">Journey A · Market Scan</span>
+    <span class="part" data-part="eyes">Eyes Boat</span>
+    <span class="part" data-part="elite">Elite Tracker</span>
+    <span class="part" data-part="alpha">Alpha Scanner</span>
+    <span class="part" data-part="simulator">Simulator</span>
+    <span class="part" data-part="assessment">Assessment</span>
+    <span class="part" data-part="execution">Journey Execution</span>
+    <span class="part" data-part="discipline">Discipline Coach</span>
+    <span class="part" data-part="guardian">Guardian</span>
+    <span class="part" data-part="tfc">10400 TFC</span>
+    <span class="part" data-part="fire">FIRE</span>
+    <span class="part" data-part="pause">Pause</span>
+    <span class="part" data-part="kill">Kill-Switch</span>
+  </div>
+  <pre id="out"></pre>
+  <script>
+    window.scrollTo(0, document.body.scrollHeight);
+    const dockEl = document.getElementById('dock');
+    const noticeEl = document.getElementById('notice');
+    const boxes = [...document.querySelectorAll('[data-part]')].map((el) => {
+      const r = el.getBoundingClientRect();
+      return { id: el.dataset.part, x: r.x, y: r.y, w: r.width, h: r.height, right: r.right, bottom: r.bottom };
+    });
+    let overlap = false;
+    for (let i = 0; i < boxes.length; i += 1) {
+      for (let j = i + 1; j < boxes.length; j += 1) {
+        const a = boxes[i];
+        const b = boxes[j];
+        const x = a.x < b.right - 0.5 && b.x < a.right - 0.5;
+        const y = a.y < b.bottom - 0.5 && b.y < a.bottom - 0.5;
+        if (x && y) overlap = true;
+      }
+    }
+    const dock = dockEl.getBoundingClientRect();
+    const notice = noticeEl.getBoundingClientRect();
+    const cs = getComputedStyle(dockEl);
+    document.getElementById('out').textContent = JSON.stringify({
+      overlap,
+      count: boxes.length,
+      noticeAboveDock: notice.bottom <= dock.top + 1,
+      scrollbar: cs.scrollbarWidth,
+      overflowX: cs.overflowX,
+      bg: cs.backgroundColor,
+      parts: boxes.map((b) => b.id),
+      statusText: 'Paused',
+    });
+  </script>
+</body>
+</html>

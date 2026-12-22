@@ -6,7 +6,7 @@ import {
   LayoutGrid, Command, Activity, X,
 } from "lucide-react";
 import { apiGet, apiPost } from "./api";
-import { useMemberToken } from "./memberBridge";
+import { useMemberToken, waitForMemberToken } from "./memberBridge";
 import {
   holdsPlacedFromJourney,
   journeyToAnswers,
@@ -24,7 +24,14 @@ type Held = { simulator: number; journey: number; safety: number };
 type Answers = { market: string; amount: number; target: number; guardian: number };
 type History = { market: string; amount: number; target: number; stage: string; when: string } | null;
 
-const PACKS = [10, 20, 30, 50];
+/** Captain model: £1 = 100 TFC. pack_gbp → Stripe charge; tfc = credits. */
+const PACKS = [
+  { pack_gbp: 10, tfc: 1000, label: "1,000 TFC" },
+  { pack_gbp: 20, tfc: 2000, label: "2,000 TFC" },
+  { pack_gbp: 49, tfc: 4900, label: "Starter · 4,900", popular: true },
+  { pack_gbp: 99, tfc: 9900, label: "Pro · 9,900" },
+  { pack_gbp: 299, tfc: 29900, label: "Elite · 29,900" },
+];
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 const STAGES = ["Ignition", "Market Scan", "Simulation", "Assessment", "TFC Holds", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Legacy/UPRM"];
 const FLEET = [
@@ -121,6 +128,7 @@ export default function App() {
     "PAPER / SIMULATOR — prototype market scan, not live exchange prices. TFC packs use Stripe test mode.",
   );
   const [paused, setPaused] = useState(false);
+  const [firePaused, setFirePaused] = useState(false);
   const [panel, setPanel] = useState<Panel>("");
   const [scanTick, setScanTick] = useState(0);
   const [dayIndex, setDayIndex] = useState(0); // 0 Mon … 4 Fri, 5 Legacy/UPRM
@@ -170,10 +178,12 @@ export default function App() {
         apiGet<{
           journey: ApiJourney | null;
           profile?: { display_name?: string };
+          pause_new_fire?: boolean;
         }>("/api/captain/context", token),
         apiGet<WalletPayload>("/api/tfc/wallet", token),
       ]);
       applyWallet(wallet);
+      setFirePaused(Boolean(ctx.pause_new_fire));
       if (ctx.journey) hydrateJourney(ctx.journey);
       else if (!journeyIdRef.current && stepRef.current === "idle") {
         // Avoid racing an in-flight FIRE/ignite that already advanced the wizard.
@@ -216,7 +226,10 @@ export default function App() {
     safety: answers.amount - Math.round(answers.amount * 0.1) - Math.round(answers.amount * 0.7),
   };
   const feas = feasibility(answers.amount, answers.target);
-  const shortfall = Math.max(0, answers.amount - available);
+  // Starter fee preview (server recalculates with wallet tier on hold)
+  const feePreview = Math.max(500, Math.round(answers.amount * 0.1 * 100));
+  const requiredPreview = feePreview + 500;
+  const shortfall = Math.max(0, requiredPreview - available);
   const scan = scanFor(answers.market);
 
   /* timeline position */
@@ -329,13 +342,22 @@ export default function App() {
   }
 
   async function fire() {
-    if (!token) {
-      setNotice("Sign in on TradeFlow OS — member session required.");
+    let active = token;
+    if (!active) {
+      setNotice("Connecting your TradeFlow session…");
+      active = await waitForMemberToken();
+    }
+    if (!active) {
+      setNotice("Sign in on TradeFlow OS — member session was not received. Reload and try FIRE again.");
+      return;
+    }
+    if (firePaused && (step === "idle" || !journeyId)) {
+      setNotice("New FIRE is temporarily paused by TradeFlow admin. Existing journeys are unaffected. Try again once the pause is lifted.");
       return;
     }
     if (step === "idle" || !journeyId) {
       try {
-        const res = await apiPost<{ journey: ApiJourney }>("/api/captain/ignite", token);
+        const res = await apiPost<{ journey: ApiJourney }>("/api/captain/ignite", active);
         hydrateJourney(res.journey);
         setStep("market");
         setPaused(false);
@@ -346,7 +368,7 @@ export default function App() {
       }
     } else if (paused && journeyId) {
       try {
-        const res = await apiPost<{ journey: ApiJourney }>(`/api/captain/journeys/${journeyId}/resume`, token);
+        const res = await apiPost<{ journey: ApiJourney }>(`/api/captain/journeys/${journeyId}/resume`, active);
         if (res.journey) hydrateJourney(res.journey);
         setPaused(false);
       } catch (e) {
@@ -430,6 +452,11 @@ export default function App() {
         setNotice("Insufficient TFC — buy a pack to continue. No funds moved.");
         return;
       }
+      if (err.body?.error === "fire_paused") {
+        setFirePaused(true);
+        setNotice(err.body.message || "New FIRE is temporarily paused by TradeFlow admin. Existing journeys are unaffected.");
+        return;
+      }
       setNotice(e instanceof Error ? e.message : "holds_failed");
     }
   }
@@ -490,7 +517,7 @@ export default function App() {
   }
 
   const stepIndex = ["market", "scan", "amount", "target", "guardian", "permission"].indexOf(step);
-  const suggestedPack = PACKS.find((p) => p >= shortfall) ?? 50;
+  const suggestedPack = PACKS.find((p) => p.tfc >= shortfall) ?? PACKS[2];
   const afterScan = ["amount", "target", "guardian", "permission", "declined", "fleet", "result"].includes(step);
   const greetingHistory = history
     ? `Good to see you back. From your saved record: last journey was ${gbp(history.amount)} on ${history.market}, targeting +${gbp(history.target)} — ${history.stage.toLowerCase()} (${history.when}). Wallet: ${available} TFC available${heldTotal ? `, ${heldTotal} held` : ""}. The bots are equipped with that history.`
@@ -501,7 +528,7 @@ export default function App() {
   return (
     <div
       data-safe-area-inset-root
-      className="min-h-screen overflow-x-clip bg-[var(--navy)] text-[var(--ink)]"
+      className="min-h-screen overflow-x-clip bg-[var(--navy)] pb-36 text-[var(--ink)]"
       style={{ boxSizing: "border-box", paddingTop: "var(--safe-area-inset-top)" }}
     >
       {/* header */}
@@ -545,7 +572,7 @@ export default function App() {
             <button
               type="button"
               data-testid="captain-fire-ignition"
-              onClick={fire}
+              onClick={() => void fire()}
               aria-label="Fire ignition"
               className="fire-pulse group mx-auto mt-7 flex h-44 w-44 flex-col items-center justify-center rounded-full border-4 border-[var(--gold-2)] bg-gradient-to-b from-[#e8c85a] to-[var(--gold)] text-[var(--navy)] transition-transform active:scale-95 sm:h-52 sm:w-52"
             >
@@ -553,6 +580,16 @@ export default function App() {
               <span className="font-display text-4xl font-black tracking-tight">FIRE</span>
               <span className="text-[11px] font-extrabold tracking-[0.25em]">IGNITION</span>
             </button>
+            {firePaused ? (
+              <p className="mx-auto mt-4 max-w-sm rounded-xl border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-xs font-extrabold text-rose-200">
+                New FIRE is paused by TradeFlow admin. Existing journeys keep running.
+              </p>
+            ) : null}
+            {notice ? (
+              <p data-testid="captain-fire-notice" className="mx-auto mt-4 max-w-sm rounded-xl bg-[var(--gold)]/15 px-3 py-2 text-xs font-extrabold text-[var(--gold-2)] [overflow-wrap:anywhere]" role="status">
+                {notice}
+              </p>
+            ) : null}
             <p className="mt-6 text-xs font-bold tracking-widest text-[var(--muted)]">
               {step === "idle" ? "ENGINE COLD — READY WHEN YOU ARE" : paused ? `PAUSED AT ${STAGES[activeStage].toUpperCase()} — PLACE SAVED` : step === "result" ? "JOURNEY PLOTTED — SEE THE CAPTAIN'S CARD" : "ENGINE RUNNING — CAPTAIN IS TALKING"}
             </p>
@@ -579,7 +616,7 @@ export default function App() {
                   {available} <span className="text-xl text-[var(--gold)]">TFC</span>
                 </p>
                 <p className="mt-1.5 text-sm font-semibold text-[var(--muted)]">
-                  Available · 1 TFC = £1{heldTotal > 0 ? ` · ${heldTotal} TFC held (${held.simulator} simulator / ${held.journey} journey / ${held.safety} safety)` : ""}
+                  Available · £1 = 100 TFC{heldTotal > 0 ? ` · ${heldTotal} TFC held (${held.simulator} simulator / ${held.journey} journey / ${held.safety} safety)` : ""}
                 </p>
               </div>
               <button
@@ -591,22 +628,22 @@ export default function App() {
               </button>
             </div>
 
-            <p className="mt-6 text-xs font-extrabold tracking-widest text-[var(--muted)]">BUY A PACK — STRIPE TEST MODE</p>
-            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <p className="mt-6 text-xs font-extrabold tracking-widest text-[var(--muted)]">BUY A PACK — STRIPE TEST MODE · £1 = 100 TFC</p>
+            <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
               {PACKS.map((p) => (
                 <button
-                  key={p}
-                  onClick={() => buyPack(p)}
+                  key={p.pack_gbp}
+                  type="button"
+                  data-testid={`tfc-pack-${p.pack_gbp}`}
+                  onClick={() => buyPack(p.pack_gbp)}
                   className="rounded-2xl border border-[var(--line)] bg-[var(--navy)] px-3 py-4 text-left transition hover:border-[var(--gold)] hover:bg-[var(--navy-3)] active:scale-[0.98]"
                 >
                   <Coins size={18} className="text-[var(--gold)]" />
-                  <span className="font-display mt-2 block text-2xl font-black">{p} TFC</span>
-                  <span className="text-sm font-bold text-[var(--muted)]">{gbp(p)} pack</span>
+                  <span className="font-display mt-2 block text-xl font-black sm:text-2xl">{p.label}</span>
+                  <span className="text-sm font-bold text-[var(--muted)]">{gbp(p.pack_gbp)} · {p.tfc.toLocaleString()} TFC</span>
                 </button>
               ))}
             </div>
-
-            {notice && <p className="rise mt-4 rounded-2xl bg-[var(--gold)]/15 px-4 py-3 text-sm font-bold text-[var(--gold-2)] [overflow-wrap:anywhere]">{notice}</p>}
 
             <p className="mt-5 border-t border-white/10 pt-4 text-[13px] font-medium leading-relaxed text-[var(--muted)]">
               The boundary: TFC pays for TradeFlow services and journey deployment gates inside this system.
@@ -1043,11 +1080,11 @@ export default function App() {
                       </div>
                     ) : shortfall > 0 ? (
                       <div>
-                        <p className="text-base font-extrabold">You need {answers.amount} TFC for this journey — you have {available}.</p>
-                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Buy a pack first (Stripe prototype, no real charge), then place the holds. Unused TFC stays refundable.</p>
+                        <p className="text-base font-extrabold">You need {requiredPreview} TFC (fee {feePreview} + FIRE buffer 500) for £{answers.amount} — you have {available}.</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Buy a pack first (Stripe test · £1 = 100 TFC), then place holds (fee + 500 FIRE buffer). Unused TFC stays refundable.</p>
                         <div className="mt-4 flex flex-wrap gap-2.5">
-                          <button onClick={() => buyPack(suggestedPack)} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-3 text-sm font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
-                            <Coins size={16} /> Buy {gbp(suggestedPack)} pack ({suggestedPack} TFC)
+                          <button type="button" onClick={() => buyPack(suggestedPack.pack_gbp)} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-3 text-sm font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
+                            <Coins size={16} /> Buy {gbp(suggestedPack.pack_gbp)} ({suggestedPack.tfc.toLocaleString()} TFC)
                           </button>
                           <button onClick={() => walletRef.current?.scrollIntoView({ behavior: "smooth" })} className="rounded-full border border-[var(--gold)] px-5 py-3 text-sm font-extrabold text-[var(--gold)] transition hover:bg-[var(--gold)]/10">
                             See all packs
@@ -1163,9 +1200,14 @@ export default function App() {
           )}
           {step === "idle" && (
             <div className="border-t border-white/10 px-5 py-4 sm:px-7">
-              <button onClick={fire} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-6 py-3 text-base font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
+              <button type="button" onClick={() => void fire()} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-6 py-3 text-base font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
                 <Flame size={18} strokeWidth={2.6} /> FIRE — talk to the Captain
               </button>
+              {notice ? (
+                <p data-testid="captain-fire-notice-footer" className="mt-3 rounded-xl bg-[var(--gold)]/15 px-3 py-2 text-sm font-bold text-[var(--gold-2)] [overflow-wrap:anywhere]" role="status">
+                  {notice}
+                </p>
+              ) : null}
             </div>
           )}
           {(step === "fleet" || step === "result") && paused && (

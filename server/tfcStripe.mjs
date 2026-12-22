@@ -2,30 +2,19 @@ import crypto from 'node:crypto';
 import { getServiceSupabase } from './supabaseAdmin.mjs';
 import { captainSchemaReady, isSchemaMissingError } from './captainSchema.mjs';
 import { stripeBillingStatus, stripeSecretPresent, stripeWebhookSecretPresent } from './stripeReadiness.mjs';
+import {
+  TFC_PACKS,
+  listTfcPacks,
+  packByGbp,
+  packValid,
+  quoteJourneyFee,
+  RATE_LABEL,
+  normalizeTier,
+} from './tfcModel.mjs';
 
-export const TFC_PACKS = [
-  { pack_key: 'tfc_10', pack_gbp: 10, tfc_amount: 10, label: '10 TFC pack', popular: false },
-  { pack_key: 'tfc_20', pack_gbp: 20, tfc_amount: 20, label: '20 TFC pack', popular: false },
-  { pack_key: 'tfc_30', pack_gbp: 30, tfc_amount: 30, label: '30 TFC pack', popular: false },
-  { pack_key: 'tfc_50', pack_gbp: 50, tfc_amount: 50, label: '50 TFC pack', popular: true },
-];
-
-export function listTfcPacks() {
-  return TFC_PACKS.map((p) => ({
-    pack_key: p.pack_key,
-    pack_gbp: p.pack_gbp,
-    tfc_amount: p.tfc_amount,
-    gbp_pence: p.pack_gbp * 100,
-    label: p.label,
-    popular: p.popular,
-  }));
-}
+export { TFC_PACKS, listTfcPacks, quoteJourneyFee, RATE_LABEL };
 
 export { stripeBillingStatus, stripeSecretPresent };
-
-function packValid(packGbp) {
-  return TFC_PACKS.some((p) => p.pack_gbp === Number(packGbp));
-}
 
 export function stripeConfigured() {
   return stripeSecretPresent();
@@ -64,8 +53,10 @@ export async function getTfcWallet(userId) {
       gate: 'backup_before_ddl',
       available: 0,
       held: 0,
+      demo_available: 0,
+      tier: null,
       currency: 'GBP',
-      rate: '1 TFC = £1',
+      rate: RATE_LABEL,
       ledger: [],
       packs,
       billing,
@@ -85,19 +76,24 @@ export async function getTfcWallet(userId) {
     .eq('user_id', userId)
     .order('created_at', { ascending: false })
     .limit(50);
+
+  const tier = wallet?.tier ? normalizeTier(wallet.tier) : null;
   return {
     ok: true,
     schema_ready: true,
     available: Number(wallet?.available_tfc ?? 0),
     held: Number(wallet?.held_tfc ?? 0),
+    demo_available: Number(wallet?.demo_available_tfc ?? 0),
+    tier,
     currency: wallet?.currency ?? 'GBP',
-    rate: '1 TFC = £1',
+    rate: RATE_LABEL,
     ledger: (ledger ?? []).map((row) => ({
       id: row.id,
       type: row.type,
       amount_tfc: row.amount_tfc,
       balance_after: row.balance_after,
       created_at: row.created_at,
+      metadata: row.metadata,
     })),
     packs,
     billing,
@@ -119,22 +115,26 @@ export async function createTfcCheckout(userId, packGbp, memberEmail) {
 
   const secret = process.env.STRIPE_SECRET_KEY || process.env.STRIPE_SECRET;
   const base = originBase();
-  const packMeta = TFC_PACKS.find((p) => p.pack_gbp === pack);
+  const packMeta = packByGbp(pack);
+  const tfcAmount = packMeta.tfc_amount;
+  const tier = packMeta.tier || '';
   const params = new URLSearchParams({
     mode: 'payment',
-    success_url: `${base}/app/trade-journey?tfc_ok=1&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${base}/app/trade-journey?tfc_cancel=1`,
+    success_url: `${base}/app/payment-confirm?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${base}/app/payment-confirm?cancelled=1`,
     'line_items[0][price_data][currency]': 'gbp',
-    'line_items[0][price_data][product_data][name]': `TradeFlow TFC ${pack} pack`,
-    'line_items[0][price_data][product_data][description]': `${pack} TFC — TradeFlow services · 1 TFC = £1`,
-    'line_items[0][price_data][unit_amount]': String(pack * 100),
+    'line_items[0][price_data][product_data][name]': `TradeFlow ${packMeta.label}`,
+    'line_items[0][price_data][product_data][description]':
+      `${tfcAmount} TFC · ${RATE_LABEL}` + (tier ? ` · unlocks ${tier} fee rate` : ''),
+    'line_items[0][price_data][unit_amount]': String(Math.round(pack * 100)),
     'line_items[0][quantity]': '1',
     'metadata[type]': 'tfc_pack',
     'metadata[user_id]': userId,
     'metadata[pack_gbp]': String(pack),
-    'metadata[pack_key]': packMeta?.pack_key || `tfc_${pack}`,
-    'metadata[tfc_amount]': String(pack),
-    'client_reference_id': userId,
+    'metadata[pack_key]': packMeta.pack_key,
+    'metadata[tfc_amount]': String(tfcAmount),
+    'metadata[tier]': tier,
+    client_reference_id: userId,
   });
   if (memberEmail) params.set('customer_email', memberEmail);
 
@@ -154,12 +154,38 @@ export async function createTfcCheckout(userId, packGbp, memberEmail) {
   await sb.from('tfc_purchases').insert({
     user_id: userId,
     pack_gbp: pack,
-    tfc_amount: pack,
+    tfc_amount: tfcAmount,
+    tier: packMeta.tier,
     stripe_checkout_session_id: session.id,
     status: 'pending',
   });
 
-  return { ok: true, url: session.url, session_id: session.id };
+  return {
+    ok: true,
+    url: session.url,
+    session_id: session.id,
+    pack_gbp: pack,
+    tfc_amount: tfcAmount,
+    tier: packMeta.tier,
+    mode: 'test',
+  };
+}
+
+export function stripeCreditIdempotencyKey(eventId) {
+  return `stripe:${eventId}`;
+}
+
+export function stripeDuplicateCredit(prior) {
+  return Boolean(prior?.id);
+}
+
+/** Unit-testable. Returns invalid_signature or ok. Does not log the secret. */
+export function classifyStripeSignature(rawBody, sigHeader, secret) {
+  try {
+    return verifyStripeSignature(rawBody, sigHeader, secret) ? 'ok' : 'invalid_signature';
+  } catch {
+    return 'invalid_signature';
+  }
 }
 
 function verifyStripeSignature(rawBody, sigHeader, secret) {
@@ -208,18 +234,23 @@ export async function handleStripeWebhook(rawBody, sigHeader) {
     return { ok: true, ignored: true, skipped: 'not_tfc_pack' };
   }
   const userId = session.metadata?.user_id || session.client_reference_id;
-  const tfcAmount = Number(session.metadata?.tfc_amount || session.metadata?.pack_gbp || 0);
+  const packGbp = Number(session.metadata?.pack_gbp || 0);
+  const packMeta = packByGbp(packGbp);
+  const tfcAmount = Number(
+    session.metadata?.tfc_amount || packMeta?.tfc_amount || 0,
+  );
+  const tier = session.metadata?.tier || packMeta?.tier || null;
   if (!userId || !tfcAmount) {
     return { ok: false, error: 'missing_metadata', status: 400 };
   }
 
-  const idempotencyKey = `stripe:${event.id}`;
+  const idempotencyKey = stripeCreditIdempotencyKey(event.id);
   const { data: prior } = await sb
     .from('tfc_ledger')
     .select('id')
     .eq('idempotency_key', idempotencyKey)
     .maybeSingle();
-  if (prior?.id) {
+  if (stripeDuplicateCredit(prior)) {
     return { ok: true, duplicate: true, event_id: event.id };
   }
   const { error: rpcErr } = await sb.rpc('credit_tfc_purchase', {
@@ -227,7 +258,12 @@ export async function handleStripeWebhook(rawBody, sigHeader) {
     p_amount: tfcAmount,
     p_stripe_event_id: event.id,
     p_idempotency_key: idempotencyKey,
-    p_metadata: { session_id: session.id },
+    p_metadata: {
+      session_id: session.id,
+      pack_gbp: packGbp,
+      tier,
+      tfc_amount: tfcAmount,
+    },
   });
   if (rpcErr && !isSchemaMissingError(rpcErr)) {
     if (String(rpcErr.message).includes('duplicate') || rpcErr.code === '23505') {
@@ -242,10 +278,114 @@ export async function handleStripeWebhook(rawBody, sigHeader) {
       status: 'paid',
       paid_at: new Date().toISOString(),
       stripe_payment_intent_id: session.payment_intent,
+      tier: tier || null,
+      tfc_amount: tfcAmount,
     })
     .eq('stripe_checkout_session_id', session.id);
 
-  return { ok: true, credited: tfcAmount, event_id: event.id };
+  // In-app mailbox + optional email (Resend when configured)
+  try {
+    const { notifyPaymentCredited } = await import('./notifications.mjs');
+    const { data: walletAfter } = await sb
+      .from('v_tfc_wallet')
+      .select('available_tfc, tier')
+      .eq('user_id', userId)
+      .maybeSingle();
+    const { data: authUser } = await sb.auth.admin.getUserById(userId);
+    const email =
+      authUser?.user?.email ||
+      session.customer_details?.email ||
+      session.customer_email ||
+      null;
+    const displayName =
+      authUser?.user?.user_metadata?.display_name ||
+      authUser?.user?.user_metadata?.full_name ||
+      email?.split('@')[0] ||
+      'Captain';
+    await notifyPaymentCredited({
+      userId,
+      email,
+      displayName,
+      packGbp: packGbp || session.metadata?.pack_gbp,
+      tfcAmount,
+      tier: tier || walletAfter?.tier || null,
+      sessionId: session.id,
+      available: Number(walletAfter?.available_tfc ?? tfcAmount),
+    });
+  } catch {
+    /* notification failure must not fail webhook credit */
+  }
+
+  return { ok: true, credited: tfcAmount, tier, event_id: event.id };
+}
+
+/** Verify a Checkout session for the confirmation page (no secrets returned). */
+export async function getCheckoutSessionStatus(sessionId, userId) {
+  const id = String(sessionId || '').trim();
+  if (!id.startsWith('cs_')) return { ok: false, error: 'invalid_session_id' };
+  const secret = process.env.STRIPE_SECRET_KEY || process.env.STRIPE_SECRET;
+  if (!secret) return { ok: false, error: 'stripe_not_configured' };
+
+  const res = await fetch(`https://api.stripe.com/v1/checkout/sessions/${id}`, {
+    headers: { Authorization: `Bearer ${secret}` },
+  });
+  const s = await res.json();
+  if (!res.ok) return { ok: false, error: s.error?.message || 'stripe_session_lookup_failed' };
+
+  const owner = s.metadata?.user_id || s.client_reference_id;
+  if (userId && owner && owner !== userId) {
+    return { ok: false, error: 'session_forbidden', status: 403 };
+  }
+
+  const paymentStatus = s.payment_status;
+  const status = s.status;
+  let verdict = 'unknown';
+  if (status === 'expired') verdict = 'expired';
+  else if (status === 'open') verdict = 'open';
+  else if (status === 'complete' && paymentStatus === 'paid') verdict = 'paid';
+  else if (status === 'complete') verdict = 'complete_unpaid';
+
+  const sb = getServiceSupabase();
+  let wallet = null;
+  let purchase = null;
+  if (sb && owner) {
+    const { data: w } = await sb
+      .from('v_tfc_wallet')
+      .select('available_tfc, held_tfc, demo_available_tfc, tier')
+      .eq('user_id', owner)
+      .maybeSingle();
+    wallet = w
+      ? {
+          available: Number(w.available_tfc ?? 0),
+          held: Number(w.held_tfc ?? 0),
+          demo: Number(w.demo_available_tfc ?? 0),
+          tier: w.tier || null,
+        }
+      : null;
+    const { data: p } = await sb
+      .from('tfc_purchases')
+      .select('status, tfc_amount, pack_gbp, tier, paid_at')
+      .eq('stripe_checkout_session_id', id)
+      .maybeSingle();
+    purchase = p;
+  }
+
+  return {
+    ok: true,
+    mode: secret.startsWith('sk_test_') ? 'test' : secret.startsWith('sk_live_') ? 'live' : 'unknown',
+    session_id: id,
+    status,
+    payment_status: paymentStatus,
+    verdict,
+    amount_total_pence: s.amount_total,
+    currency: s.currency,
+    pack_gbp: Number(s.metadata?.pack_gbp || purchase?.pack_gbp || 0) || null,
+    tfc_amount: Number(s.metadata?.tfc_amount || purchase?.tfc_amount || 0) || null,
+    tier: s.metadata?.tier || purchase?.tier || wallet?.tier || null,
+    purchase_status: purchase?.status || null,
+    wallet,
+    rate: RATE_LABEL,
+  };
 }
 
 /** Release active holds for a journey back to available TFC (service role, owner-checked). */

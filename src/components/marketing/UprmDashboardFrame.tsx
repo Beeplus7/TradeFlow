@@ -1,6 +1,10 @@
+import { router } from 'expo-router';
 import { useEffect, useRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { readMemberToken } from '../../lib/auth/memberDesk';
+import {
+  ensureMemberTokenFromSupabase,
+  readMemberToken,
+} from '../../lib/auth/memberDesk';
 import { colors } from '../../theme/colors';
 
 const IFRAME_SRC = '/artifacts/tradeflow-uprm-dashboard/index.html';
@@ -12,8 +16,11 @@ export function UprmDashboardFrame() {
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
 
-    const pushAuth = () => {
-      const token = readMemberToken();
+    const pushAuth = async () => {
+      let token = readMemberToken();
+      if (!token) {
+        token = await ensureMemberTokenFromSupabase();
+      }
       iframeRef.current?.contentWindow?.postMessage(
         { type: 'tradflow_member_auth', token },
         window.location.origin,
@@ -22,10 +29,23 @@ export function UprmDashboardFrame() {
 
     const onMessage = (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin) return;
-      if (ev.data?.type === 'tradflow_dashboard_ready') pushAuth();
+      const t = ev.data?.type;
+      if (t === 'tradeflow_uprm_ready' || t === 'tradeflow_dashboard_ready') {
+        void pushAuth();
+        return;
+      }
+      if (t === 'tradeflow_os_navigate' && typeof ev.data?.path === 'string') {
+        const path = ev.data.path as string;
+        try {
+          router.push(path as never);
+        } catch {
+          window.location.assign(path.startsWith('/') ? path : `/${path}`);
+        }
+      }
     };
 
     window.addEventListener('message', onMessage);
+    void pushAuth();
     return () => window.removeEventListener('message', onMessage);
   }, []);
 
@@ -42,11 +62,16 @@ export function UprmDashboardFrame() {
         title="TradeFlow UPRM Home"
         src={IFRAME_SRC}
         onLoad={() => {
-          const token = readMemberToken();
-          iframeRef.current?.contentWindow?.postMessage(
-            { type: 'tradflow_member_auth', token },
-            window.location.origin,
-          );
+          void (async () => {
+            let token = readMemberToken();
+            if (!token) {
+              token = await ensureMemberTokenFromSupabase();
+            }
+            iframeRef.current?.contentWindow?.postMessage(
+              { type: 'tradeflow_member_auth', token },
+              window.location.origin,
+            );
+          })();
         }}
         style={{
           border: 'none',

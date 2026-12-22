@@ -34,6 +34,24 @@ export function getServiceSupabase() {
   return admin;
 }
 
+export async function verifySupabasePassword(email, password) {
+  const url = supabaseUrl();
+  const anon =
+    process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    '';
+  if (!url || !anon || !email || !password) return false;
+  const client = createClient(url, anon, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { error } = await client.auth.signInWithPassword({
+    email: String(email).trim().toLowerCase(),
+    password,
+  });
+  return !error;
+}
+
 /** Create or resolve auth.users id for member-desk email (password kept in member JSON). */
 export async function ensureAuthUser(email, password, metadata = {}) {
   const sb = getServiceSupabase();

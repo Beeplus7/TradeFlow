@@ -45,6 +45,9 @@ npm run build:station
 echo "==> Build Captain Ignition + TFC wallet"
 npm run build:captain-ignition
 
+echo "==> Build Admin Command OS"
+npm run build:admin-command-os
+
 echo "==> Build UPRM dashboard (main home)"
 npm run build:uprm-dashboard
 
@@ -62,13 +65,14 @@ rsync -az --delete \
   --exclude .env \
   --exclude .env.* \
   --exclude '!.env.example' \
+  --exclude data/ \
   -e "$RSYNC_SSH" \
   "$ROOT/" "${VPS_USER}@${VPS_HOST}:${VPS_DEPLOY_PATH}/"
 
 echo "==> Upload production env (public + server keys needed at runtime)"
 # Build a production env without local-only noise
 TMP_ENV="$(mktemp)"
-grep -E '^(EXPO_PUBLIC_|NEXT_PUBLIC_|SUPABASE_|GOOGLE_|STRIPE_|REDIS_|TRADEFLOW_|NODE_ENV=)' .env | grep -v '^SUPABASE_DB_PASSWORD=' > "$TMP_ENV" || true
+grep -E '^(EXPO_PUBLIC_|NEXT_PUBLIC_|SUPABASE_|GOOGLE_|STRIPE_|REDIS_|RESEND_|TRADEFLOW_|NODE_ENV=)' .env | grep -v '^SUPABASE_DB_PASSWORD=' > "$TMP_ENV" || true
 if ! grep -q '^NEXT_PUBLIC_SUPABASE_URL=' "$TMP_ENV"; then
   u="$(grep '^EXPO_PUBLIC_SUPABASE_URL=' .env | head -1 | cut -d= -f2-)"
   if [[ -n "$u" ]]; then echo "NEXT_PUBLIC_SUPABASE_URL=$u" >> "$TMP_ENV"; fi

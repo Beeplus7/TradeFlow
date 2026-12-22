@@ -27,6 +27,7 @@ import {
   writeLocalDeskFlag,
 } from './localDesk';
 import {
+  ensureMemberTokenFromSupabase,
   loginMemberOnServer,
   memberDeskSession,
   readMemberDeskFlag,
@@ -35,6 +36,7 @@ import {
   verifyMemberToken,
   writeMemberDeskFlag,
 } from './memberDesk';
+import { clearSignedInFrames } from './memberSession.mjs';
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -121,8 +123,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (data.session) {
           writeLocalDeskFlag(false);
           writeCaptainDeskFlag(false);
-          writeMemberDeskFlag(false);
           setSession(data.session);
+          void ensureMemberTokenFromSupabase();
         } else {
           const desk = await restoreDeskSession();
           setSession(desk);
@@ -140,8 +142,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (next) {
           writeLocalDeskFlag(false);
           writeCaptainDeskFlag(false);
-          writeMemberDeskFlag(false);
           setSession(next);
+          void ensureMemberTokenFromSupabase();
           return;
         }
         void restoreDeskSession().then((desk) => setSession(desk));
@@ -197,18 +199,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     writeLocalDeskFlag(false);
     writeCaptainDeskFlag(false);
-    writeMemberDeskFlag(false);
+    const typed = email.trim().toLowerCase();
 
     const supabase = getSupabase();
     if (supabase) {
+      const { data } = await supabase.auth.getSession();
+      const current = data.session?.user?.email?.trim().toLowerCase() || '';
+      if (current && current !== typed) {
+        await supabase.auth.signOut();
+        writeMemberDeskFlag(false);
+      }
       const { error } = await supabase.auth.signInWithPassword({
         email: email.trim(),
         password,
       });
       if (!error) {
+        const member = await loginMemberOnServer(email, password);
+        if (member.ok) {
+          writeMemberDeskFlag(true, member.token);
+        } else {
+          writeMemberDeskFlag(false);
+          await ensureMemberTokenFromSupabase();
+        }
         return {};
       }
     }
+
+    writeMemberDeskFlag(false);
 
     const member = await loginMemberOnServer(email, password);
     if (!member.ok) {
@@ -283,6 +300,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
+    clearSignedInFrames();
     writeLocalDeskFlag(false);
     writeCaptainDeskFlag(false);
     writeMemberDeskFlag(false);

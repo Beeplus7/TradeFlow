@@ -162,24 +162,55 @@ export async function bridgeMemberFromSupabase(
   }
 }
 
+type TokenCheck =
+  | { kind: 'ok'; email: string }
+  | { kind: 'invalid' }
+  | { kind: 'unknown' };
+
+/** Distinguish a rejected member JWT from a blip, so a failed check cannot wipe a live session. */
+async function inspectMemberToken(token: string): Promise<TokenCheck> {
+  const base = apiBase();
+  if (!base || !token) return { kind: 'unknown' };
+  try {
+    const res = await fetch(`${base}/api/member/session`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = (await res.json()) as { ok?: boolean; email?: string };
+    if (res.ok && data.ok && data.email) return { kind: 'ok', email: data.email };
+    if (res.status === 401 || res.status === 403) return { kind: 'invalid' };
+    return { kind: 'unknown' };
+  } catch {
+    return { kind: 'unknown' };
+  }
+}
+
 /** Ensure sessionStorage has member token when parent app uses Supabase auth. */
 export async function ensureMemberTokenFromSupabase(): Promise<string | null> {
-  const existing = readMemberToken();
-  if (existing) return existing;
-  if (typeof window === 'undefined') return null;
+  if (typeof window === 'undefined') return readMemberToken();
   try {
     const { getSupabase } = await import('../supabase');
     const sb = getSupabase();
-    if (!sb) return null;
+    const existing = readMemberToken();
+    if (!sb) return existing;
     const { data } = await sb.auth.getSession();
     const access = data.session?.access_token;
-    if (!access) return null;
+    const sessionEmail = data.session?.user?.email?.trim().toLowerCase() || null;
+    if (existing) {
+      const status = await inspectMemberToken(existing);
+      if (status.kind === 'unknown') return existing;
+      if (status.kind === 'ok') {
+        const tokenEmail = status.email.trim().toLowerCase();
+        if (!sessionEmail || tokenEmail === sessionEmail) return existing;
+      }
+      writeMemberDeskFlag(false);
+    }
+    if (!access) return readMemberToken();
     const bridged = await bridgeMemberFromSupabase(access);
-    if (!bridged.ok) return null;
+    if (!bridged.ok) return readMemberToken();
     writeMemberDeskFlag(true, bridged.token);
     return bridged.token;
   } catch {
-    return null;
+    return readMemberToken();
   }
 }
 

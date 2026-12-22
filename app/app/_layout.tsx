@@ -16,6 +16,9 @@ export default function OsLayout() {
       <Stack.Screen name="onboarding" options={{ title: 'Onboarding' }} />
       <Stack.Screen name="assessment" options={{ title: 'Assessment' }} />
       <Stack.Screen name="finance" options={{ title: 'Finance' }} />
+      <Stack.Screen name="payment-confirm" options={{ title: 'Payment confirmation', headerShown: false }} />
+      <Stack.Screen name="mailbox" options={{ title: 'Mailbox', headerShown: false }} />
+      <Stack.Screen name="support" options={{ title: 'Help & support', headerShown: false }} />
     </Stack>
   );
 }

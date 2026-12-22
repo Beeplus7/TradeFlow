@@ -14,9 +14,25 @@
 
 ## TFC pack checkout
 
+**Rate:** £1 = 100 TFC.
+
+| Pack GBP | TFC credited | Tier unlock |
+|----------|--------------|-------------|
+| £10 | 1,000 | — |
+| £20 | 2,000 | — |
+| £49 | 4,900 | Starter (10% fee) |
+| £99 | 9,900 | Pro (7.5% fee) |
+| £299 | 29,900 | Elite (5% fee) |
+
+Journey fee: `max(500, amount_gbp × rate × 100)` TFC + FIRE buffer **+500** TFC required. Demo trial: 1,000 Demo TFC (separate column, not withdrawable).
+
 - UI: Captain Ignition wallet → pack buttons → `POST /api/tfc/checkout` → Stripe Checkout (test).
-- Metadata on session: `type=tfc_pack`, `user_id`, `tfc_amount`, `pack_gbp`.
-- Success URL returns to TradeFlow OS (see `server/tfcStripe.mjs`).
+- Quote: `GET /api/tfc/quote?amount_gbp=50&tier=starter`
+- Metadata on session: `type=tfc_pack`, `user_id`, `tfc_amount`, `pack_gbp`, `tier`.
+- Success URL: `https://tradflow.online/app/payment-confirm?session_id={CHECKOUT_SESSION_ID}` (confirmation page — not Trade Journey).
+- Cancel URL: `https://tradflow.online/app/payment-confirm?cancelled=1`
+- After credit: mailbox row + optional Resend email (`RESEND_API_KEY`).
+- **Checkout URL delivery:** always one unbroken line (Stripe Checkout fragments break if spaces/newlines are inserted). Prefer a markdown link: `[Pay £49 Starter (test)](https://checkout.stripe.com/…)` with no line wrap inside the URL.
 
 ## Webhook behaviour (VPS)
 
@@ -32,7 +48,7 @@
 
 1. Sign in on https://tradflow.online/app/login (member session).
 2. Open Trade Journey / Captain Ignition (`/app/trade-journey`).
-3. Buy **10 TFC** pack → Stripe test card `4242 4242 4242 4242`, any future expiry, any CVC.
+3. Buy **£49 Starter** pack (4,900 TFC) → Stripe test card `4242 4242 4242 4242`, any future expiry, any CVC.
 4. After redirect, confirm:
    - `GET /api/tfc/wallet` → `available` increased once
    - `GET /api/uprm/desk` → `tfc.available_tfc` matches wallet

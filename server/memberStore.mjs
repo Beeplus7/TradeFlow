@@ -126,6 +126,27 @@ export function registerMember(email, password, displayName) {
   return { ok: true, token: issueMemberToken(normalized) };
 }
 
+export function setMemberPassword(email, password) {
+  const normalized = email.trim().toLowerCase();
+  if (!password || password.length < 8) {
+    return { ok: false, error: 'password_too_short' };
+  }
+  const store = readStore();
+  const user = store.users[normalized];
+  if (!user) return { ok: false, error: 'not_found' };
+  user.passwordHash = hashPassword(password, normalized);
+  user.updatedAt = new Date().toISOString();
+  store.users[normalized] = user;
+  writeStore(store);
+  return { ok: true };
+}
+
+export function changeMemberPassword(email, currentPassword, nextPassword) {
+  const check = loginMember(email, currentPassword);
+  if (!check.ok) return { ok: false, error: 'invalid_credentials' };
+  return setMemberPassword(email, nextPassword);
+}
+
 export function loginMember(email, password) {
   const normalized = email.trim().toLowerCase();
   const store = readStore();
@@ -209,6 +230,48 @@ export function saveMemberDisplayName(email, displayName) {
   store.users[normalized] = user;
   writeStore(store);
   return { ok: true, profile: publicProfile(user), supabaseUserId: user.supabaseUserId ?? null };
+}
+
+function cleanBankText(value, max) {
+  return String(value || '').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+export function memberBank(user) {
+  const bank = user?.bank;
+  if (!bank) return null;
+  return {
+    account_holder: bank.accountHolder || '',
+    bank_name: bank.bankName || '',
+    sort_code: bank.sortCode || '',
+    account_number: bank.accountNumber || '',
+    updated_at: bank.updatedAt || null,
+  };
+}
+
+export function saveMemberBank(email, input) {
+  const normalized = email.trim().toLowerCase();
+  const store = readStore();
+  const user = store.users[normalized];
+  if (!user) return { ok: false, error: 'not_found' };
+  const accountHolder = cleanBankText(input.account_holder ?? input.accountHolder, 80);
+  const bankName = cleanBankText(input.bank_name ?? input.bankName, 80);
+  const sortCode = String(input.sort_code ?? input.sortCode ?? '').replace(/\D/g, '').slice(0, 6);
+  const accountNumber = String(input.account_number ?? input.accountNumber ?? '').replace(/\D/g, '').slice(0, 10);
+  if (accountHolder.length < 2) return { ok: false, error: 'account_holder_required' };
+  if (bankName.length < 2) return { ok: false, error: 'bank_name_required' };
+  if (sortCode.length !== 6) return { ok: false, error: 'sort_code_invalid' };
+  if (accountNumber.length < 6 || accountNumber.length > 10) return { ok: false, error: 'account_number_invalid' };
+  user.bank = {
+    accountHolder,
+    bankName,
+    sortCode,
+    accountNumber,
+    updatedAt: new Date().toISOString(),
+  };
+  user.updatedAt = user.bank.updatedAt;
+  store.users[normalized] = user;
+  writeStore(store);
+  return { ok: true, bank: memberBank(user) };
 }
 
 export async function saveMemberOnboarding(email, input) {

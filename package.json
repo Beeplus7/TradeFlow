@@ -39,6 +39,7 @@
     "web": "expo start --web --port 8081",
     "build:station": "cd station && npm install && npm run build",
     "build:captain-ignition": "cd captain-ignition && npm install && npm run build",
+    "build:admin-command-os": "cd admin-command-os && npm install && npm run build",
     "build:uprm-dashboard": "cd uprm-dashboard && npm install && npm run build",
     "artifacts:polish": "node scripts/polish-tradeflow-artifacts.mjs",
     "export:web": "expo export -p web",
@@ -46,7 +47,9 @@
     "start:api": "node server/api.mjs",
     "start:worker": "node server/worker.mjs",
     "deploy:vps": "bash deploy/deploy.sh",
-    "lint": "npm run typecheck && node --check server/api.mjs && node --check server/uprmDesk.mjs && node --check server/botSupabase.mjs && node --check server/captainIgnition.mjs && node --check server/tfcStripe.mjs && node --check server/captainSchema.mjs && node --check server/stripeReadiness.mjs",
+    "test:tfc-quote": "node server/scripts/tradeflow-tfc-quote-test.mjs",
+    "test:gaps": "node server/scripts/tradeflow-gap-close-test.mjs",
+    "lint": "npm run typecheck && node --check server/api.mjs && node --check server/uprmDesk.mjs && node --check server/botSupabase.mjs && node --check server/captainIgnition.mjs && node --check server/tfcStripe.mjs && node --check server/tfcModel.mjs && node --check server/notifications.mjs && node --check server/mailer.mjs && node --check server/adminAuth.mjs && node --check server/adminCommand.mjs && node --check server/captainSchema.mjs && node --check server/stripeReadiness.mjs && npm run test:tfc-quote",
     "typecheck": "tsc --noEmit",
     "db:push": "supabase db push",
     "db:link": "supabase link --project-ref wexjbubhgeldxmnkqvrb"

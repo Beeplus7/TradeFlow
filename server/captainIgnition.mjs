@@ -96,6 +96,15 @@ export async function loadCaptainContext(userId) {
     sb.from('v_tfc_wallet').select('*').eq('user_id', userId).maybeSingle(),
   ]);
 
+  let pauseNewFire = false;
+  try {
+    const { getPauseNewFire } = await import('./adminCommand.mjs');
+    const pauseState = await getPauseNewFire();
+    pauseNewFire = Boolean(pauseState.paused);
+  } catch {
+    pauseNewFire = false;
+  }
+
   return {
     ok: true,
     profile: profileRes.data,
@@ -107,6 +116,7 @@ export async function loadCaptainContext(userId) {
     stages: STAGES,
     scan_feed: 'paper_simulator',
     live_exchange: false,
+    pause_new_fire: pauseNewFire,
   };
 }
 
@@ -114,6 +124,22 @@ export async function igniteCaptain(userId) {
   const sb = getServiceSupabase();
   const gate = await schemaOrBlocked(sb);
   if (!gate.ok) return gate;
+
+  try {
+    const { getPauseNewFire } = await import('./adminCommand.mjs');
+    const pauseState = await getPauseNewFire();
+    if (pauseState.paused) {
+      return {
+        ok: false,
+        error: 'fire_paused',
+        status: 409,
+        message:
+          'New FIRE is temporarily paused by TradeFlow admin. Existing journeys are unaffected. Try again once the pause is lifted.',
+      };
+    }
+  } catch {
+    /* if settings table missing, do not block FIRE */
+  }
 
   const { data, error } = await sb.rpc('start_captain_journey', { p_user_id: userId });
   if (error) return { ok: false, error: error.message };
@@ -230,18 +256,37 @@ export async function advanceCaptain(userId, body) {
   }
 
   if (action === 'place_holds') {
+    const { getPauseNewFire } = await import('./adminCommand.mjs');
+    const pauseState = await getPauseNewFire();
+    if (pauseState.paused) {
+      return {
+        ok: false,
+        error: 'fire_paused',
+        message:
+          'New FIRE is temporarily paused by TradeFlow admin. Existing journeys are unaffected. Try again once the pause is lifted.',
+      };
+    }
     const amount = Number(body.amount_gbp);
+    const { quoteJourneyFee } = await import('./tfcModel.mjs');
+    const { data: walletRow } = await sb
+      .from('tfc_wallets')
+      .select('tier')
+      .eq('user_id', userId)
+      .maybeSingle();
+    const quote = quoteJourneyFee(amount, walletRow?.tier || 'starter');
+    if (!quote.ok) return { ok: false, error: quote.error || 'invalid_quote' };
+    const requiredTfc = quote.required_tfc;
     const { data, error } = await sb.rpc('place_tfc_holds', {
       p_user_id: userId,
       p_journey_id: journeyId,
-      p_amount: amount,
+      p_amount: requiredTfc,
     });
     if (error) {
       if (String(error.message).includes('insufficient')) {
         await sb.rpc('advance_captain_stage', {
           p_user_id: userId,
           p_stage: 'tfc_holds',
-          p_patch: { answers: { amount } },
+          p_patch: { answers: { amount }, quote },
         });
         await sb
           .from('captain_journeys')
@@ -254,7 +299,13 @@ export async function advanceCaptain(userId, body) {
           .eq('user_id', userId)
           .in('status', ['active', 'paused'])
           .maybeSingle();
-        return { ok: false, error: 'insufficient_tfc', needs_pack: true, journey: j };
+        return {
+          ok: false,
+          error: 'insufficient_tfc',
+          needs_pack: true,
+          journey: j,
+          quote,
+        };
       }
       return { ok: false, error: error.message };
     }
@@ -264,7 +315,20 @@ export async function advanceCaptain(userId, body) {
       .eq('user_id', userId)
       .in('status', ['active', 'paused'])
       .maybeSingle();
-    return { ok: true, holds: data, journey };
+    try {
+      const { createNotification } = await import('./notifications.mjs');
+      await createNotification({
+        userId,
+        category: 'journey',
+        title: `TFC holds placed · ${quote.required_tfc} TFC`,
+        body: `Fee ${quote.fee_tfc} + FIRE buffer ${quote.fire_buffer_tfc} for £${amount} (${quote.tier_label}).`,
+        href: '/app/trade-journey',
+        metadata: { quote, journey_id: journeyId },
+      });
+    } catch {
+      /* non-blocking */
+    }
+    return { ok: true, holds: data, journey, quote };
   }
 
   if (action === 'advance_day') {
@@ -375,6 +439,19 @@ export async function pauseJourneyByIdCaptain(userId, journeyId) {
     message: 'Journey paused',
     payload: {},
   });
+  try {
+    const { createNotification } = await import('./notifications.mjs');
+    await createNotification({
+      userId,
+      category: 'journey',
+      title: 'Journey paused',
+      body: `Stage ${data.current_stage} paused.`,
+      href: '/app/trade-journey',
+      metadata: { journey_id: journeyId },
+    });
+  } catch {
+    /* non-blocking */
+  }
   return { ok: true, journey: data };
 }
 
@@ -409,6 +486,19 @@ export async function resumeJourneyByIdCaptain(userId, journeyId) {
     message: 'Journey resumed',
     payload: {},
   });
+  try {
+    const { createNotification } = await import('./notifications.mjs');
+    await createNotification({
+      userId,
+      category: 'journey',
+      title: 'Journey resumed',
+      body: `Stage ${data.current_stage} active again.`,
+      href: '/app/trade-journey',
+      metadata: { journey_id: journeyId },
+    });
+  } catch {
+    /* non-blocking */
+  }
   return { ok: true, journey: data };
 }
 
@@ -430,4 +520,17 @@ export async function recordCaptainBotFire(userId, botSlug, source) {
     message: `Bot fired: ${botSlug}`,
     payload: { slug: botSlug, source },
   });
+  try {
+    const { createNotification } = await import('./notifications.mjs');
+    await createNotification({
+      userId,
+      category: 'trading',
+      title: `Station bot · ${botSlug} (not Captain FIRE)`,
+      body: 'Trading-station bot event. This is not the Captain FIRE button.',
+      href: '/app/station',
+      metadata: { slug: botSlug, source, journey_id: journey.id },
+    });
+  } catch {
+    /* non-blocking */
+  }
 }

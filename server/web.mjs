@@ -6,6 +6,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { securityHeaders } from './httpSecurity.mjs';
+import { serviceMeta } from './buildMeta.mjs';
+import { staticMissKind } from './staticFiles.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..', 'dist');
@@ -31,9 +34,14 @@ const TYPES = {
 };
 
 function send(res, code, body, type = 'text/plain; charset=utf-8') {
+  const cache =
+    code === 200 && (type.startsWith('text/html') || type.includes('javascript') || type.includes('css'))
+      ? 'no-cache'
+      : 'public, max-age=3600';
   res.writeHead(code, {
     'Content-Type': type,
-    'Cache-Control': code === 200 && type.startsWith('text/html') ? 'no-cache' : 'public, max-age=3600',
+    'Cache-Control': cache,
+    ...securityHeaders(),
   });
   res.end(body);
 }
@@ -47,13 +55,19 @@ function safeJoin(root, reqPath) {
 }
 
 const server = http.createServer((req, res) => {
+  try {
   if (!fs.existsSync(ROOT)) {
     return send(res, 503, 'TradFlow web dist missing. Run: npm run export:web\n');
   }
 
   const urlPath = (req.url || '/').split('?')[0];
   if (urlPath === '/healthz' || urlPath === '/api/health') {
-    return send(res, 200, JSON.stringify({ ok: true, service: 'tradeflow-web' }), 'application/json');
+    return send(
+      res,
+      200,
+      JSON.stringify({ ...serviceMeta('tradeflow-web'), supabase: 'see-api' }),
+      'application/json',
+    );
   }
 
   const method = req.method || 'GET';
@@ -82,7 +96,9 @@ const server = http.createServer((req, res) => {
   }
 
   if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
-    // Expo Router SPA fallback
+    if (staticMissKind(urlPath) === 'asset-404') {
+      return send(res, 404, 'Not found');
+    }
     filePath = path.join(ROOT, 'index.html');
   }
 
@@ -93,6 +109,10 @@ const server = http.createServer((req, res) => {
   const ext = path.extname(filePath).toLowerCase();
   const type = TYPES[ext] || 'application/octet-stream';
   send(res, 200, fs.readFileSync(filePath), type);
+  } catch (err) {
+    console.error(JSON.stringify({ level: 'error', msg: 'web_unhandled', message: err instanceof Error ? err.message : 'error' }));
+    if (!res.headersSent) send(res, 500, 'Unavailable');
+  }
 });
 
 server.listen(PORT, HOST, () => {

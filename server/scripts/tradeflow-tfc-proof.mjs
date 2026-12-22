@@ -32,7 +32,7 @@ const userId = u.user.id;
 
 const eventId = `evt_test_${stamp}`;
 const sessionId = `cs_test_${stamp}`;
-const tfcAmount = 20;
+const tfcAmount = 2000; // £20 pack under Captain model £1=100 TFC
 const rawEvent = JSON.stringify({
   id: eventId,
   type: 'checkout.session.completed',
@@ -72,16 +72,17 @@ if (!whSecret) {
 
 await sb.rpc('credit_tfc_purchase', {
   p_user_id: userId,
-  p_amount: 30,
+  p_amount: 3000,
   p_stripe_event_id: `manual-${stamp}`,
   p_idempotency_key: `manual-credit-${stamp}`,
-  p_metadata: { source: 'tfc_proof_fallback' },
+  p_metadata: { source: 'tfc_proof_fallback', tier: 'starter' },
 });
 const wallet = await getTfcWallet(userId);
 const ignite = await igniteCaptain(userId);
 const journeyId = ignite.journey?.id;
 const before = { available: wallet.available, held: wallet.held };
-const hold = await placeTfcHolds(userId, journeyId, 10);
+// £50 Starter journey → required 1000 TFC (500 fee + 500 buffer)
+const hold = await placeTfcHolds(userId, journeyId, 50);
 const afterHold = await getTfcWallet(userId);
 console.log(
   `PASS tfc_hold: ${hold.ok ? 'PASS' : hold.error === 'insufficient_tfc' ? 'EXPECTED_INSUFFICIENT' : 'FAIL'}`,

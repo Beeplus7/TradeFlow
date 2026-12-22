@@ -1,15 +1,40 @@
 import { useEffect, useState } from 'react';
+import { applyFrameMessage } from '../src/lib/auth/memberSession.mjs';
 
 const TOKEN_KEY = 'tradeflow_member_token';
 
-export function useMemberToken(): string | null {
-  const [token, setToken] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem(TOKEN_KEY);
-    } catch {
-      return null;
-    }
+function askParentForToken() {
+  try {
+    window.parent?.postMessage({ type: 'tradeflow_captain_ready' }, window.location.origin);
+  } catch {
+    /* parent origin not ready */
+  }
+}
+
+/** Resolve a member JWT that may arrive after the first click. */
+export function waitForMemberToken(timeoutMs = 6000): Promise<string | null> {
+  const immediate = readToken();
+  if (immediate) return Promise.resolve(immediate);
+  askParentForToken();
+  return new Promise((resolve) => {
+    const started = Date.now();
+    const poll = window.setInterval(() => {
+      const next = readToken();
+      if (next) {
+        window.clearInterval(poll);
+        resolve(next);
+        return;
+      }
+      if (Date.now() - started >= timeoutMs) {
+        window.clearInterval(poll);
+        resolve(null);
+      }
+    }, 200);
   });
+}
+
+export function useMemberToken(): string | null {
+  const [token, setToken] = useState<string | null>(() => readToken());
 
   useEffect(() => {
     const apply = (next: string | null) => {
@@ -17,14 +42,23 @@ export function useMemberToken(): string | null {
     };
 
     const onMsg = (ev: MessageEvent) => {
-      if (ev.data?.type === 'tradeflow_member_auth' && ev.data.token) {
-        apply(String(ev.data.token));
-        try {
-          sessionStorage.setItem(TOKEN_KEY, String(ev.data.token));
-        } catch {
-          /* ignore */
-        }
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data?.type === 'tradflow_member_signout') {
+        applyFrameMessage(ev.data, window.sessionStorage);
+        setToken(null);
+        return;
       }
+      let effect: 'set' | 'clear' | 'ignore' = 'ignore';
+      try {
+        effect = applyFrameMessage(ev.data, window.sessionStorage);
+      } catch {
+        return;
+      }
+      if (effect === 'clear') {
+        setToken(null);
+        return;
+      }
+      if (effect === 'set') apply(readToken());
     };
 
     const onStorage = (ev: StorageEvent) => {
@@ -34,17 +68,21 @@ export function useMemberToken(): string | null {
     apply(readToken());
     window.addEventListener('message', onMsg);
     window.addEventListener('storage', onStorage);
-    window.parent?.postMessage({ type: 'tradeflow_captain_ready' }, window.location.origin);
+    askParentForToken();
 
-    // Poll longer — E2E and late parent postMessage can arrive after first paint.
-    const poll = window.setInterval(() => apply(readToken()), 400);
-    const stop = window.setTimeout(() => window.clearInterval(poll), 30_000);
+    // A single postMessage is easy to miss: the parent listener is often
+    // attached after this frame's first paint, and the 30s poll then stops
+    // before the member JWT is written. Keep asking for the life of the page.
+    const poll = window.setInterval(() => {
+      const next = readToken();
+      if (next) apply(next);
+      else askParentForToken();
+    }, 1000);
 
     return () => {
       window.removeEventListener('message', onMsg);
       window.removeEventListener('storage', onStorage);
       window.clearInterval(poll);
-      window.clearTimeout(stop);
     };
   }, []);
 

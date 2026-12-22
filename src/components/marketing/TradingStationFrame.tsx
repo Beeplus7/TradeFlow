@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
-import { readMemberToken } from '../../lib/auth/memberDesk';
+import {
+  ensureMemberTokenFromSupabase,
+  readMemberToken,
+} from '../../lib/auth/memberDesk';
 import { colors } from '../../theme/colors';
 
 const IFRAME_SRC = '/artifacts/tradeflow-trading-station/index.html';
@@ -12,8 +15,11 @@ export function TradingStationFrame() {
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof window === 'undefined') return;
 
-    const pushAuth = () => {
-      const token = readMemberToken();
+    const pushAuth = async () => {
+      let token = readMemberToken();
+      if (!token) {
+        token = await ensureMemberTokenFromSupabase();
+      }
       iframeRef.current?.contentWindow?.postMessage(
         { type: 'tradflow_member_auth', token },
         window.location.origin,
@@ -22,7 +28,7 @@ export function TradingStationFrame() {
 
     const onMessage = (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin) return;
-      if (ev.data?.type === 'tradflow_station_ready') pushAuth();
+      if (ev.data?.type === 'tradflow_station_ready') void pushAuth();
     };
 
     window.addEventListener('message', onMessage);
@@ -42,11 +48,16 @@ export function TradingStationFrame() {
         title="TradeFlow Trading Station"
         src={IFRAME_SRC}
         onLoad={() => {
-          const token = readMemberToken();
-          iframeRef.current?.contentWindow?.postMessage(
-            { type: 'tradflow_member_auth', token },
-            window.location.origin,
-          );
+          void (async () => {
+            let token = readMemberToken();
+            if (!token) {
+              token = await ensureMemberTokenFromSupabase();
+            }
+            iframeRef.current?.contentWindow?.postMessage(
+              { type: 'tradflow_member_auth', token },
+              window.location.origin,
+            );
+          })();
         }}
         style={{
           border: 'none',

@@ -1,48 +1,119 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { useRouter } from 'expo-router';
-import { ScreenFrame } from '../../../src/components/layout/ScreenFrame';
+import { useEffect, useState } from 'react';
+import { Redirect, Stack, router } from 'expo-router';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useAuth } from '../../../src/lib/auth/AuthProvider';
-import { ADMIN_ROUTES } from '../../../src/navigation/routes';
+import { AdminCommandFrame } from '../../../src/components/os/AdminCommandFrame';
+import {
+  ensureMemberTokenFromSupabase,
+  readMemberToken,
+} from '../../../src/lib/auth/memberDesk';
+import { readCaptainToken } from '../../../src/lib/auth/captainDesk';
+import { env } from '../../../src/config/env';
 import { colors } from '../../../src/theme/colors';
 
+/** Admin Command OS — oversight + support. Server enforces admin role on APIs. */
 export default function AdminHome() {
-  const router = useRouter();
-  const { localDesk, captainDesk } = useAuth();
-  return (
-    <ScreenFrame maxWidth={720}>
-      <Text style={styles.kicker}>
-        {localDesk
-          ? 'ADMIN · LOCAL DESK · NO VPS'
-          : captainDesk
-            ? 'ADMIN · CAPTAIN · VPS'
-            : 'ADMIN'}
-      </Text>
-      <Text style={styles.title}>Control desk</Text>
-      <Text style={styles.sub}>
-        {localDesk
-          ? 'Running on localhost. Live Stripe, Eyes Boat, and VPS workers are off — paper ops only.'
-          : 'Tribe · elites · nudges · billing · support — paper ops until Stripe/VPS.'}
-      </Text>
-      <View style={styles.list}>
-        {ADMIN_ROUTES.filter((r) => r.href !== '/app/admin').map((r) => (
-          <Pressable
-            key={r.href}
-            style={styles.row}
-            onPress={() => router.push(r.href as any)}
-          >
-            <View>
-              <Text style={styles.name}>{r.title}</Text>
-              <Text style={styles.blurb}>{r.subtitle}</Text>
-            </View>
-            <Text style={styles.arrow}>→</Text>
-          </Pressable>
-        ))}
+  const { user, loading, captainDesk, localDesk, signOut } = useAuth();
+  const [gate, setGate] = useState<'loading' | 'admin' | 'blocked'>('loading');
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (loading) return;
+    if (!user) return;
+    if (captainDesk || localDesk) {
+      setGate('admin');
+      return;
+    }
+    let alive = true;
+    void (async () => {
+      try {
+        if (readCaptainToken()) {
+          if (alive) setGate('admin');
+          return;
+        }
+        const token = (await ensureMemberTokenFromSupabase()) || readMemberToken();
+        if (!token) {
+          if (alive) {
+            setSignedInEmail(user.email || null);
+            setGate('blocked');
+          }
+          return;
+        }
+        const base =
+          env.apiBaseUrl.replace(/\/$/, '') ||
+          (typeof window !== 'undefined' ? window.location.origin : '');
+        const res = await fetch(`${base}/api/member/session`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          admin?: boolean;
+          email?: string;
+        };
+        if (!alive) return;
+        setSignedInEmail(data.email || user.email || null);
+        setGate(data.admin ? 'admin' : 'blocked');
+      } catch {
+        if (alive) {
+          setSignedInEmail(user.email || null);
+          setGate('blocked');
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [loading, user, captainDesk, localDesk]);
+
+  if (loading || (user && gate === 'loading')) return null;
+  if (!user) return <Redirect href="/app/login" />;
+
+  if (Platform.OS !== 'web') {
+    return (
+      <View style={styles.fallback}>
+        <Stack.Screen options={{ title: 'Admin Command OS', headerShown: false }} />
+        <Text style={styles.kicker}>ADMIN COMMAND OS</Text>
+        <Text style={styles.title}>Open on web</Text>
+        <Text style={styles.sub}>
+          Full Admin Command OS runs in the browser at /app/admin.
+        </Text>
       </View>
-    </ScreenFrame>
+    );
+  }
+
+  if (gate === 'blocked') {
+    return (
+      <View style={styles.fallback}>
+        <Stack.Screen options={{ title: 'Admin Command OS', headerShown: false }} />
+        <Text style={styles.kicker}>ADMIN COMMAND OS</Text>
+        <Text style={styles.title}>Admin role required</Text>
+        <Text style={styles.sub}>
+          Signed in as {signedInEmail || user.email || 'this account'}. Admin
+          Command OS only opens for allowlisted admin emails. Sign out, then
+          sign in with the admin email.
+        </Text>
+        <Pressable
+          style={styles.btn}
+          onPress={() => {
+            void signOut().then(() => router.replace('/app/login'));
+          }}
+        >
+          <Text style={styles.btnText}>Sign out and switch account</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.root}>
+      <Stack.Screen options={{ title: 'Admin Command OS', headerShown: false }} />
+      <AdminCommandFrame />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#0A1931', width: '100%' },
+  fallback: { flex: 1, backgroundColor: colors.navy, padding: 24, justifyContent: 'center' },
   kicker: {
     fontFamily: 'JetBrainsMono_400Regular',
     fontSize: 11,
@@ -61,27 +132,26 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     lineHeight: 22,
   },
-  list: { marginTop: 22, gap: 8 },
-  row: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    borderRadius: 14,
+  btn: {
+    marginTop: 20,
+    alignSelf: 'flex-start',
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: 'rgba(255,255,255,0.04)',
+    borderColor: colors.gold,
+    borderRadius: 12,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
   },
-  name: { fontFamily: 'Montserrat_700Bold', color: colors.white },
-  blurb: {
-    marginTop: 4,
-    fontFamily: 'Inter_400Regular',
-    color: colors.textMuted,
-    fontSize: 13,
-  },
-  arrow: {
-    fontFamily: 'Montserrat_800ExtraBold',
+  btnText: {
+    fontFamily: 'Montserrat_700Bold',
     color: colors.gold,
-    fontSize: 20,
+    fontSize: 14,
+  },
+  hint: {
+    fontFamily: 'Inter_400Regular',
+    fontSize: 11,
+    color: colors.textMuted,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    backgroundColor: 'rgba(212,175,55,0.08)',
   },
 });

@@ -18,8 +18,8 @@ export const OS_ROUTES = [
   { href: '/app/portfolio', title: 'Portfolio', subtitle: 'Positions' },
   { href: '/app/recoup', title: 'Recoup', subtitle: '18-day' },
   { href: '/app/history', title: 'History', subtitle: 'Trades' },
-  { href: '/app/settings', title: 'Settings', subtitle: 'Prefs' },
-  { href: '/app/profile', title: 'Profile', subtitle: 'Account' },
+  { href: '/app/account?section=system', title: 'System settings', subtitle: 'Account' },
+  { href: '/app/account', title: 'Profile', subtitle: 'Account' },
 ] as const;
 
 export const ADMIN_ROUTES = [

@@ -4,6 +4,7 @@ import {
   ChevronRight, RefreshCw, Eye, Flame, OctagonX, LayoutGrid,
   TrendingUp, Activity, X, Crosshair, Anchor, ScanLine, FlaskConical,
   ClipboardCheck, Rocket, HeartHandshake, Crown, CircleDot,
+  Bell, LifeBuoy, Inbox, UserRound, ShieldCheck, AppWindow,
 } from "lucide-react";
 
 /* ---------- records API ---------- */
@@ -178,7 +179,7 @@ function mapSignal(s: ApiSignal): Signal {
   };
 }
 
-type Props = { desk?: AnalyticalDesk; production?: boolean };
+type Props = { desk?: AnalyticalDesk; production?: boolean; memberToken?: string | null };
 
 const TRADE_JOURNEY_IGNITE = '/app/trade-journey?ignite=1';
 
@@ -268,7 +269,20 @@ function FireIgnitionControl({
   );
 }
 
-export default function AnalyticalView({ desk, production }: Props) {
+const padIconClass =
+  "relative grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-white/15 bg-white/5 text-[var(--gold2)] no-underline transition hover:border-[var(--gold)] hover:bg-[var(--gold)] hover:text-[#14100A]";
+
+function openLaunchPad() {
+  if (typeof window === "undefined") return;
+  const origin = window.location.origin;
+  if (window.parent !== window) {
+    window.parent.postMessage({ type: "tradeflow_open_launch_pad" }, origin);
+    return;
+  }
+  window.dispatchEvent(new CustomEvent("tradeflow-open-launch-pad"));
+}
+
+export default function AnalyticalView({ desk, production, memberToken }: Props) {
   const live = Boolean(production && desk);
   const [journeys, setJourneys] = useState<Journey[]>(() =>
     live ? journeysFromDesk(desk) : SEED_JOURNEYS,
@@ -279,6 +293,8 @@ export default function AnalyticalView({ desk, production }: Props) {
   const [killed, setKilled] = useState(desk?.killed ?? false);
   const [filter, setFilter] = useState("All");
   const [padOpen, setPadOpen] = useState(false);
+  const [launchOpen, setLaunchOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
   const [notice, setNotice] = useState("");
   const [savedNote, setSavedNote] = useState("Loading saved records…");
   const [tickCount, setTickCount] = useState(0);
@@ -300,6 +316,35 @@ export default function AnalyticalView({ desk, production }: Props) {
       ? desk.statusLine
       : `Watching ${watching?.code ?? "ELITE-07"} · Monitoring ${sel?.name ?? "Journey"} — ${STAGES[sel?.stage ?? 0]}${sel?.paused ? " · paused" : ""}`;
   const avatarInitials = live && desk ? desk.initials : displayName.slice(0, 2).toUpperCase();
+
+  useEffect(() => {
+    if (!memberToken || typeof window === "undefined") return;
+    let alive = true;
+    const load = () => {
+      void fetch(`${window.location.origin}/api/notifications?limit=1`, {
+        headers: { Authorization: `Bearer ${memberToken}` },
+      })
+        .then((r) => r.json().catch(() => ({})))
+        .then((body: { unread?: number }) => {
+          if (alive) setUnread(Number(body.unread) || 0);
+        })
+        .catch(() => {
+          if (alive) setUnread(0);
+        });
+    };
+    load();
+    const id = window.setInterval(load, 20000);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [memberToken]);
+
+  useEffect(() => {
+    const onOpen = () => setLaunchOpen(true);
+    window.addEventListener("tradeflow-open-launch-pad", onOpen);
+    return () => window.removeEventListener("tradeflow-open-launch-pad", onOpen);
+  }, []);
 
   /* simulated live-feed figures, tied to paper state + ticks */
   const wiggle = (seed: number) => Math.sin((tickCount + seed) * 1.7) * seed;
@@ -632,36 +677,36 @@ export default function AnalyticalView({ desk, production }: Props) {
             <span className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--green)]/60 bg-[var(--green)]/10 px-3 py-1.5 text-xs font-extrabold tracking-wider text-[var(--green)]">
               <span className={`h-2 w-2 rounded-full bg-[var(--green)] ${killed ? "" : "pulse-dot"}`} /> CONNECTED · PAPER
             </span>
-            {live ? (
-              <div className="mt-4 flex flex-wrap gap-2">
-                <OsNavLink path="/app/station" className={`${btnGhost} inline-flex items-center gap-1.5 text-xs no-underline`}>
-                  <Gauge size={14} /> Command Center
-                </OsNavLink>
-                <OsNavLink path="/app/trade-journey" className={`${btnGhost} inline-flex items-center gap-1.5 text-xs no-underline`}>
-                  <LayoutGrid size={14} /> Trade Journey
-                </OsNavLink>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="flex items-start gap-4 sm:gap-5">
-            <div className="flex flex-col items-stretch gap-2">
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              {live ? (
+                <>
+                  <OsNavLink path="/app/station" className={`${btnGhost} inline-flex items-center gap-1.5 text-xs no-underline`}>
+                    <Gauge size={14} /> Command Center
+                  </OsNavLink>
+                  <OsNavLink path="/app/trade-journey" className={`${btnGhost} inline-flex items-center gap-1.5 text-xs no-underline`}>
+                    <LayoutGrid size={14} /> Trade Journey
+                  </OsNavLink>
+                </>
+              ) : null}
               <button onClick={killSwitch} className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#8E1F1F] px-4 py-2 text-xs font-extrabold tracking-wide text-white hover:bg-[#B02828]">
                 <OctagonX size={14} /> KILL-SWITCH
               </button>
               <OsNavLink
                 path="/app/trade-journey"
                 data-testid="uprm-tfc-wallet-link"
-                className="rounded-full border border-[var(--line)] bg-white/5 px-3 py-1.5 text-center text-xs font-bold text-inherit no-underline hover:border-[var(--gold2)]"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] bg-white/5 px-3 py-2 text-xs font-bold text-inherit no-underline hover:border-[var(--gold2)]"
                 title="Open Captain TFC wallet / buy packs"
               >
-                TFC balance <b className="text-[var(--gold2)]">{tfc.toFixed(0)} TFC</b>
-                <span className="mt-0.5 block text-[10px] font-extrabold tracking-wider text-[var(--muted)]">Buy pack →</span>
+                <span>TFC balance <b className="text-[var(--gold2)]">{tfc.toFixed(0)} TFC</b></span>
+                <span className="text-[10px] font-extrabold tracking-wider text-[var(--muted)]">Buy pack →</span>
               </OsNavLink>
-              <span className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--line)] bg-white/5 px-3 py-1.5 text-xs font-bold">
+              <span className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--line)] bg-white/5 px-3 py-2 text-xs font-bold">
                 <Shield size={14} className="text-[var(--gold)]" /> Guardian {killed ? "holding fleet" : "armed"}
               </span>
             </div>
+          </div>
+
+          <div className="flex items-start gap-4 sm:gap-5">
             <div className="flex flex-col items-center gap-1.5">
               <FireIgnitionControl
                 live={live}
@@ -1052,33 +1097,61 @@ export default function AnalyticalView({ desk, production }: Props) {
         </p>
       </div>
 
-      {/* ===== 8. Floater bar ===== */}
-      <div className="fixed inset-x-0 bottom-0 z-40 px-2 pb-2 sm:px-4 sm:pb-3">
-        <div className="mx-auto max-w-6xl rounded-2xl border border-[var(--gold)]/60 bg-[#08142A]/95 px-3 py-2.5 shadow-[0_-10px_40px_rgba(0,0,0,.6)] backdrop-blur">
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span className="flex min-w-0 items-center gap-2">
+      {/* Shell owns this bar on signed-in pages. Standalone artifact keeps its own. */}
+      {typeof window !== 'undefined' && window.parent !== window ? null : (
+      <div className="fixed inset-x-0 bottom-0 z-40 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-4 sm:pb-3">
+        <div className="mx-auto max-w-6xl rounded-2xl border border-[var(--gold)]/60 bg-[#08142A]/95 px-2 py-2 shadow-[0_-10px_40px_rgba(0,0,0,.6)] backdrop-blur sm:px-3 sm:py-2.5">
+          <div className="flex flex-col gap-2 lg:flex-row lg:items-center">
+            <span className="flex min-w-0 items-center gap-2 lg:max-w-[16rem] lg:shrink-0">
               <span className={`h-3 w-3 shrink-0 rounded-full ${sel.paused || killed ? "bg-[var(--amber)]" : "bg-[var(--gold)] blink"}`} />
               <span className="min-w-0">
-                <b className="font-cond block truncate text-base leading-none">{sel.name} · {STAGES[sel.stage]}</b>
+                <b className="font-cond block truncate text-sm leading-none sm:text-base">{sel.name} · {STAGES[sel.stage]}</b>
                 <span className="text-[11px] font-bold text-[var(--muted)]">{sel.paused || killed ? "held" : "live"} · paper {signed(sel.pl)}</span>
               </span>
             </span>
-            <span className="scroll-thin flex items-center gap-1 overflow-x-auto" aria-label="Bot pads">
-              {BOTS.map((b, i) => {
-                const active = killed ? b.name === "Guardian" : sel.paused ? i < 2 : i < 6;
-                const Icon = b.icon;
-                return (
-                  <button key={b.name} onClick={() => fireBot(b.name)} title={`${b.name} — ${active ? "active" : "standby"} · tap to fire`}
-                    aria-label={`Fire ${b.name}, currently ${active ? "active" : "standby"}`}
-                    className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg border transition ${active ? "border-[var(--gold)]/70 bg-[var(--gold)]/15 text-[var(--gold2)] hover:bg-[var(--gold)] hover:text-[#14100A]" : "border-white/15 bg-white/5 text-[var(--muted)] hover:border-[var(--gold)]"}`}>
-                    <Icon size={16} />
-                  </button>
-                );
-              })}
+            <div className="scroll-thin flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overscroll-x-contain" aria-label="Control pad">
+              <span className="flex shrink-0 items-center gap-1" aria-label="Bot pads">
+                {BOTS.map((b, i) => {
+                  const active = killed ? b.name === "Guardian" : sel.paused ? i < 2 : i < 6;
+                  const Icon = b.icon;
+                  return (
+                    <button key={b.name} onClick={() => fireBot(b.name)} title={`${b.name} — ${b.role}. ${active ? "Active" : "Standby"}. Tap to fire.`}
+                      aria-label={`Fire ${b.name}. ${b.role}. Currently ${active ? "active" : "standby"}`}
+                      className={`grid h-10 w-10 shrink-0 place-items-center rounded-lg border transition ${active ? "border-[var(--gold)]/70 bg-[var(--gold)]/15 text-[var(--gold2)] hover:bg-[var(--gold)] hover:text-[#14100A]" : "border-white/15 bg-white/5 text-[var(--muted)] hover:border-[var(--gold)]"}`}>
+                      <Icon size={16} />
+                    </button>
+                  );
+                })}
+              </span>
+              <span className="mx-1 h-6 w-px shrink-0 bg-white/15" aria-hidden />
+              <span className="flex shrink-0 items-center gap-1" aria-label="Desk controls">
+                <OsNavLink path="/app/mailbox" className={padIconClass} aria-label={`Messages, ${unread} unread`} title={`Messages — ${unread} unread`}>
+                  <Bell size={16} />
+                  <span className="absolute -right-1 -top-1 grid min-h-[16px] min-w-[16px] place-items-center rounded-full bg-[#E11D48] px-1 text-[9px] font-black leading-none text-white">{unread > 99 ? "99+" : unread}</span>
+                </OsNavLink>
+                <OsNavLink path="/app/support" className={padIconClass} aria-label="Help" title="Help">
+                  <LifeBuoy size={16} />
+                </OsNavLink>
+                <OsNavLink path="/app/mailbox" className={padIconClass} aria-label="Mailbox" title="Mailbox">
+                  <Inbox size={16} />
+                </OsNavLink>
+                <OsNavLink path="/app/profile" className={padIconClass} aria-label="Profile" title="Profile">
+                  <UserRound size={16} />
+                </OsNavLink>
+                <OsNavLink path="/app/admin" className={padIconClass} aria-label="Admin" title="Admin">
+                  <ShieldCheck size={16} />
+                </OsNavLink>
+                <OsNavLink path="/app/station" className={padIconClass} aria-label="Command Center" title="Command Center">
+                  <Gauge size={16} />
+                </OsNavLink>
+                <button type="button" onClick={openLaunchPad} className={padIconClass} aria-label="Launch Pad — open bot command" title="Launch Pad — open bot command without Command Center">
+                  <AppWindow size={16} />
+                </button>
+              </span>
               <span className="ml-1 shrink-0 text-[11px] font-extrabold text-[var(--muted)]">{activeBots} active · {8 - activeBots} standby</span>
-            </span>
-            <span className="ml-auto flex flex-wrap items-center gap-1.5">
-              <span className="hidden rounded-full bg-white/10 px-2.5 py-1.5 text-xs font-extrabold sm:inline">{tfc.toFixed(0)} TFC</span>
+            </div>
+            <span className="flex shrink-0 items-center gap-1.5 lg:order-last">
+              <span className="rounded-full bg-white/10 px-2 py-1.5 text-[11px] font-extrabold sm:px-2.5 sm:text-xs">{tfc.toFixed(0)} TFC</span>
               <FireIgnitionControl
                 live={live}
                 className="fire-ball grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-[var(--gold2)] bg-[radial-gradient(circle_at_35%_30%,#F6DE8B,var(--gold)_62%,#B8941F)] text-[#14100A] transition hover:scale-105 no-underline"
@@ -1086,14 +1159,41 @@ export default function AnalyticalView({ desk, production }: Props) {
               >
                 <span className="flex flex-col items-center leading-none"><Flame size={15} strokeWidth={2.6} /><span className="text-[8px] font-extrabold tracking-widest">FIRE</span></span>
               </FireIgnitionControl>
-              <button onClick={() => togglePause()} className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/5 px-3 py-2 text-xs font-extrabold hover:border-[var(--gold)]">
-                {sel.paused ? <><Play size={14} /> Resume</> : <><Pause size={14} /> Pause</>}
+              <button onClick={() => togglePause()} title={sel.paused ? "Resume this journey" : "Pause this journey"} aria-label={sel.paused ? "Resume journey" : "Pause journey"} className="inline-flex h-10 items-center gap-1 rounded-lg border border-white/20 bg-white/5 px-2.5 text-xs font-extrabold hover:border-[var(--gold)]">
+                {sel.paused ? <Play size={14} /> : <Pause size={14} />}
+                <span className="hidden sm:inline">{sel.paused ? "Resume" : "Pause"}</span>
               </button>
-              <button onClick={killSwitch} className="inline-flex items-center gap-1 rounded-lg bg-[#8E1F1F] px-3 py-2 text-xs font-extrabold text-white hover:bg-[#B02828]"><OctagonX size={14} /> Kill-Switch</button>
+              <button onClick={killSwitch} title="Kill-switch — pause every trade except Guardian" aria-label="Kill-switch" className="inline-flex h-10 items-center gap-1 rounded-lg bg-[#8E1F1F] px-2.5 text-xs font-extrabold text-white hover:bg-[#B02828]">
+                <OctagonX size={14} />
+                <span className="hidden sm:inline">Kill-Switch</span>
+              </button>
             </span>
           </div>
         </div>
       </div>
+      )}
+
+      {launchOpen ? (
+        <div className="fixed inset-0 z-50 flex flex-col bg-[#06101f]" role="dialog" aria-modal="true" aria-label="Launch Pad">
+          <div className="flex items-center gap-3 border-b border-[var(--gold)]/40 px-3 py-2">
+            <AppWindow size={16} className="text-[var(--gold)]" />
+            <p className="text-xs font-extrabold tracking-wide text-[var(--gold2)]">LAUNCH PAD · BOT COMMAND</p>
+            <button type="button" onClick={() => setLaunchOpen(false)} className="ml-auto rounded-lg border border-white/15 px-3 py-1.5 text-xs font-extrabold hover:border-[var(--gold)]">Close</button>
+          </div>
+          <iframe
+            title="TradeFlow Launch Pad"
+            src="/artifacts/tradeflow-trading-station/index.html"
+            className="min-h-0 w-full flex-1 border-0 bg-[#06101f]"
+            onLoad={(ev) => {
+              if (!memberToken) return;
+              ev.currentTarget.contentWindow?.postMessage(
+                { type: "tradflow_member_auth", token: memberToken },
+                window.location.origin,
+              );
+            }}
+          />
+        </div>
+      ) : null}
 
       {/* ===== TradeFlow Pad panel ===== */}
       {padOpen && (

@@ -16,10 +16,22 @@ export function pickCorsOrigin(req) {
   return null;
 }
 
+/** Same-origin frames (Captain) stay allowed. No secrets. */
+export function securityHeaders() {
+  return {
+    'Strict-Transport-Security': 'max-age=15552000; includeSubDomains',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Content-Security-Policy': "frame-ancestors 'self'",
+  };
+}
+
 export function jsonHeaders(req, extra = {}) {
   const origin = pickCorsOrigin(req);
   const h = {
     'Content-Type': 'application/json; charset=utf-8',
+    ...securityHeaders(),
     ...extra,
   };
   if (origin) {

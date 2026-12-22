@@ -15,6 +15,7 @@ import {
 } from '@expo-google-fonts/inter';
 import { JetBrainsMono_400Regular } from '@expo-google-fonts/jetbrains-mono';
 import { AuthProvider } from '../src/lib/auth/AuthProvider';
+import { ControlPad } from '../src/components/os/ControlPad';
 import { initClientSentry } from '../src/lib/monitoring/sentry';
 import { colors } from '../src/theme/colors';
 
@@ -44,6 +45,7 @@ export default function RootLayout() {
   return (
     <AuthProvider>
       <StatusBar style="light" />
+      <View style={styles.shell}>
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.navy } }}>
         <Stack.Screen name="index" />
         <Stack.Screen name="how-it-works" />
@@ -52,6 +54,8 @@ export default function RootLayout() {
         <Stack.Screen name="about" />
         <Stack.Screen name="manifesto" />
         <Stack.Screen name="legal" />
+        <Stack.Screen name="privacy" />
+        <Stack.Screen name="terms" />
         <Stack.Screen name="assessment-demo" />
         <Stack.Screen name="scorecard" />
         <Stack.Screen name="readiness" />
@@ -60,6 +64,8 @@ export default function RootLayout() {
         <Stack.Screen name="plug-play-dashboard" />
         <Stack.Screen name="app" options={{ headerShown: false }} />
       </Stack>
+      <ControlPad />
+      </View>
     </AuthProvider>
   );
 }
@@ -71,4 +77,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  shell: { flex: 1 },
 });

@@ -29,6 +29,8 @@ import {
   pickCorsOrigin,
   rateLimitFire,
 } from './httpSecurity.mjs';
+import { serviceMeta } from './buildMeta.mjs';
+import { parseIgniteRequestBody } from './igniteRequest.mjs';
 import {
   bootstrapMembers,
   ensureMemberRecordForSupabaseUser,
@@ -40,6 +42,9 @@ import {
   registerMember,
   saveMemberOnboarding,
   saveMemberDisplayName,
+  saveMemberBank,
+  memberBank,
+  setMemberPassword,
   verifyMemberToken,
   getMemberSupabaseUserId,
 } from './memberStore.mjs';
@@ -70,13 +75,46 @@ import {
 import {
   createTfcCheckout,
   getTfcWallet,
+  getCheckoutSessionStatus,
   handleStripeWebhook,
   listTfcPacks,
+  quoteJourneyFee,
+  RATE_LABEL,
   stripeBillingStatus,
   withdrawUnusedTfc,
   releaseTfcHoldsForJourney,
 } from './tfcStripe.mjs';
-import { getServiceSupabase, supabaseConfigured } from './supabaseAdmin.mjs';
+import {
+  listNotifications,
+  markNotificationRead,
+  markAllNotificationsRead,
+} from './notifications.mjs';
+import { isAdminEmail, resolveAdmin } from './adminAuth.mjs';
+import {
+  adminAckAlert,
+  adminCreateVoucher,
+  adminGrantAccess,
+  adminIssueBonus,
+  adminListAccess,
+  adminListAudit,
+  adminListPayments,
+  adminListTickets,
+  adminListUsers,
+  adminListVouchers,
+  adminLiveFeed,
+  adminMonitor,
+  adminOverview,
+  adminRefundDecision,
+  adminRevokeAccess,
+  adminRunMonitor,
+  adminUpdateTicket,
+  adminUserDetail,
+  createSupportTicket,
+  listMemberTickets,
+  redeemVoucher,
+  setPauseNewFire,
+} from './adminCommand.mjs';
+import { getServiceSupabase, supabaseConfigured, verifySupabasePassword } from './supabaseAdmin.mjs';
 import { loadProductionGates } from './productionGates.mjs';
 import { initApiSentry } from './sentry.mjs';
 
@@ -154,7 +192,16 @@ function logError(msg, meta = {}) {
   );
 }
 
-const server = http.createServer(async (req, res) => {
+const server = http.createServer((req, res) => {
+  handleApiRequest(req, res).catch((err) => {
+    logError('api_unhandled', { message: err instanceof Error ? err.message : 'error' });
+    if (!res.headersSent) {
+      json(req, res, 500, { ok: false, error: 'server_error' });
+    }
+  });
+});
+
+async function handleApiRequest(req, res) {
   const url = (req.url || '/').split('?')[0];
 
   if (
@@ -196,8 +243,7 @@ const server = http.createServer(async (req, res) => {
       db = error ? 'error' : 'ok';
     }
     return json(req, res, 200, {
-      ok: true,
-      service: 'tradeflow-api',
+      ...serviceMeta('tradeflow-api'),
       supabase: db,
       bots_persistence: readiness.bots_persistence,
     });
@@ -222,8 +268,16 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       packs: listTfcPacks(),
       billing: stripeBillingStatus(),
-      rate: '1 TFC = £1',
+      rate: RATE_LABEL,
     });
+  }
+
+  if ((url === '/api/tfc/quote' || url === '/tfc/quote') && req.method === 'GET') {
+    const u = new URL(req.url, 'http://localhost');
+    const amountGbp = Number(u.searchParams.get('amount_gbp') || u.searchParams.get('amount') || 0);
+    const tier = u.searchParams.get('tier') || 'starter';
+    const quote = quoteJourneyFee(amountGbp, tier);
+    return json(req, res, quote.ok ? 200 : 400, quote);
   }
 
   if (
@@ -301,7 +355,12 @@ const server = http.createServer(async (req, res) => {
     if (!email) {
       return json(req, res, 401, { ok: false, error: 'invalid_session' });
     }
-    return json(req, res, 200, { ok: true, role: 'member', email });
+    return json(req, res, 200, {
+      ok: true,
+      role: 'member',
+      email,
+      admin: await isAdminEmail(email),
+    });
   }
 
   if (
@@ -347,11 +406,55 @@ const server = http.createServer(async (req, res) => {
     if (!user) {
       return json(req, res, 404, { ok: false, error: 'not_found' });
     }
-    return json(req, res, 200, { ok: true, profile: publicProfile(user) });
+    return json(req, res, 200, {
+      ok: true,
+      profile: { ...publicProfile(user), admin: await isAdminEmail(memberEmail) },
+    });
   }
 
   if (
-    (url === '/member/display-name' || url === '/api/member/display-name') &&
+    (url === '/member/password' || url === '/api/member/password') &&
+    req.method === 'POST'
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, { ok: false, error: 'invalid_session' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const current = String(body.current_password ?? body.currentPassword ?? '');
+      const next = String(body.new_password ?? body.newPassword ?? '');
+      if (!next || next.length < 8) {
+        return json(req, res, 400, { ok: false, error: 'password_too_short' });
+      }
+      const memberOk = loginMember(memberEmail, current).ok;
+      const supabaseOk = memberOk ? true : await verifySupabasePassword(memberEmail, current);
+      if (!memberOk && !supabaseOk) {
+        return json(req, res, 400, { ok: false, error: 'invalid_credentials' });
+      }
+      const changed = setMemberPassword(memberEmail, next);
+      if (!changed.ok) {
+        return json(req, res, 400, { ok: false, error: changed.error });
+      }
+      const userId = getMemberSupabaseUserId(memberEmail);
+      const sb = getServiceSupabase();
+      if (userId && sb) {
+        const { error } = await sb.auth.admin.updateUserById(userId, { password: next });
+        if (error) {
+          if (memberOk) setMemberPassword(memberEmail, current);
+          return json(req, res, 400, { ok: false, error: error.message });
+        }
+      }
+      return json(req, res, 200, { ok: true });
+    } catch {
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
+    }
+  }
+
+  if (
+    (url === '/member/display-name' ||
+      url === '/api/member/display-name' ||
+      url === '/member/profile' ||
+      url === '/api/member/profile') &&
     req.method === 'POST'
   ) {
     if (!memberEmail) {
@@ -371,6 +474,48 @@ const server = http.createServer(async (req, res) => {
     } catch {
       return json(req, res, 400, { ok: false, error: 'invalid_json' });
     }
+  }
+
+  if (
+    (url === '/member/bank' || url === '/api/member/bank') &&
+    (req.method === 'GET' || req.method === 'POST')
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, { ok: false, error: 'invalid_session' });
+    }
+    const user = getMemberProfile(memberEmail);
+    if (!user) {
+      return json(req, res, 404, { ok: false, error: 'not_found' });
+    }
+    if (req.method === 'GET') {
+      return json(req, res, 200, { ok: true, bank: memberBank(user) });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const result = saveMemberBank(memberEmail, body);
+      if (!result.ok) {
+        return json(req, res, 400, { ok: false, error: result.error });
+      }
+      return json(req, res, 200, { ok: true, bank: result.bank });
+    } catch {
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
+    }
+  }
+
+  if (
+    (url === '/member/settings' || url === '/api/member/settings') &&
+    (req.method === 'GET' || req.method === 'POST')
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, { ok: false, error: 'invalid_session' });
+    }
+    const billing = stripeBillingStatus();
+    return json(req, res, 200, {
+      ok: true,
+      stripe_mode: billing.stripe_secret === 'live' ? 'live' : 'test',
+      live_exchange: false,
+      paper: true,
+    });
   }
 
   if (
@@ -412,14 +557,33 @@ const server = http.createServer(async (req, res) => {
     req.method === 'POST'
   ) {
     if (!memberEmail) {
+      logInfo('captain_ignite', { has_session: false, result: 'invalid_session', journey_id: null });
       return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    let igniteBody;
+    try {
+      igniteBody = parseIgniteRequestBody(await readRawBody(req));
+    } catch {
+      logError('captain_ignite', { has_session: true, result: 'invalid_json', journey_id: null });
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
+    }
+    if (!igniteBody.ok) {
+      logInfo('captain_ignite', { has_session: true, result: igniteBody.error, journey_id: null });
+      return json(req, res, 400, { ok: false, error: igniteBody.error });
     }
     const userId = getMemberSupabaseUserId(memberEmail);
     if (!userId) {
+      logInfo('captain_ignite', { has_session: true, result: 'supabase_user_not_linked', journey_id: null });
       return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
     }
     const result = await igniteCaptain(userId);
-    return json(req, res, result.ok ? 200 : 503, result);
+    const igniteCode = result.ok ? 200 : result.error === 'fire_paused' ? 409 : 503;
+    logInfo('captain_ignite', {
+      has_session: true,
+      result: result.ok ? 'ok' : result.error || 'failed',
+      journey_id: result.journey_id || result.journey?.id || null,
+    });
+    return json(req, res, igniteCode, result);
   }
 
   if (
@@ -553,6 +717,59 @@ const server = http.createServer(async (req, res) => {
     if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
     const wallet = await getTfcWallet(userId);
     return json(req, res, wallet.ok ? 200 : 503, wallet);
+  }
+
+  const checkoutSessionMatch = url.match(
+    /^\/(?:api\/)?tfc\/checkout-session\/([^/]+)$/,
+  );
+  if (checkoutSessionMatch && req.method === 'GET') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    const sessionId = decodeURIComponent(checkoutSessionMatch[1]);
+    const result = await getCheckoutSessionStatus(sessionId, userId);
+    const code = result.ok ? 200 : result.status === 403 ? 403 : 400;
+    return json(req, res, code, result);
+  }
+
+  if ((url === '/api/notifications' || url === '/notifications') && req.method === 'GET') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    const u = new URL(req.url, 'http://localhost');
+    const result = await listNotifications(userId, {
+      limit: Number(u.searchParams.get('limit') || 50),
+      unreadOnly: u.searchParams.get('unread') === '1',
+    });
+    return json(req, res, result.ok ? 200 : 503, result);
+  }
+
+  if (
+    (url === '/api/notifications/read-all' || url === '/notifications/read-all') &&
+    req.method === 'POST'
+  ) {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    const result = await markAllNotificationsRead(userId);
+    return json(req, res, result.ok ? 200 : 503, result);
+  }
+
+  const notifRead = url.match(/^\/(?:api\/)?notifications\/([^/]+)\/read$/);
+  if (notifRead && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    const result = await markNotificationRead(userId, notifRead[1]);
+    return json(req, res, result.ok ? 200 : 404, result);
   }
 
   if (
@@ -896,12 +1113,188 @@ const server = http.createServer(async (req, res) => {
     return json(req, res, 200, { ...result, source: 'json' });
   }
 
+  // ---------- Admin Command OS (role enforced) ----------
+  const adminPath = url.startsWith('/api/admin') || url.startsWith('/admin');
+  if (adminPath) {
+    const admin = await resolveAdmin(authToken);
+    if (!admin.ok) {
+      return json(req, res, admin.status, { ok: false, error: admin.error });
+    }
+
+    if ((url === '/api/admin/access' || url === '/admin/access') && req.method === 'GET') {
+      return json(req, res, 200, await adminListAccess());
+    }
+    if ((url === '/api/admin/access' || url === '/admin/access') && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const result = await adminGrantAccess(admin, body);
+        return json(req, res, result.ok ? 200 : result.status || 400, result);
+      } catch {
+        return json(req, res, 400, { ok: false, error: 'invalid_json' });
+      }
+    }
+    if (
+      (url === '/api/admin/access/revoke' || url === '/admin/access/revoke') &&
+      req.method === 'POST'
+    ) {
+      try {
+        const body = await readJsonBody(req);
+        const result = await adminRevokeAccess(admin, body);
+        return json(req, res, result.ok ? 200 : result.status || 400, result);
+      } catch {
+        return json(req, res, 400, { ok: false, error: 'invalid_json' });
+      }
+    }
+
+    if ((url === '/api/admin/overview' || url === '/admin/overview') && req.method === 'GET') {
+      return json(req, res, 200, await adminOverview());
+    }
+    if ((url === '/api/admin/tickets' || url === '/admin/tickets') && req.method === 'GET') {
+      return json(req, res, 200, await adminListTickets());
+    }
+    const ticketUp = url.match(/^\/(?:api\/)?admin\/tickets\/([^/]+)\/update$/);
+    if (ticketUp && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const result = await adminUpdateTicket(admin, decodeURIComponent(ticketUp[1]), body);
+        return json(req, res, result.ok ? 200 : result.status || 400, result);
+      } catch {
+        return json(req, res, 400, { ok: false, error: 'invalid_json' });
+      }
+    }
+    if ((url === '/api/admin/users' || url === '/admin/users') && req.method === 'GET') {
+      const u = new URL(req.url, 'http://localhost');
+      return json(
+        req,
+        res,
+        200,
+        await adminListUsers({
+          q: u.searchParams.get('q') || '',
+          filter: u.searchParams.get('filter') || 'all',
+        }),
+      );
+    }
+    const userDetail = url.match(/^\/(?:api\/)?admin\/users\/([^/]+)$/);
+    if (userDetail && req.method === 'GET') {
+      const result = await adminUserDetail(decodeURIComponent(userDetail[1]));
+      return json(req, res, result.ok ? 200 : result.status || 404, result);
+    }
+    if ((url === '/api/admin/live' || url === '/admin/live') && req.method === 'GET') {
+      return json(req, res, 200, await adminLiveFeed());
+    }
+    if (
+      (url === '/api/admin/system/pause-fire' || url === '/admin/system/pause-fire') &&
+      req.method === 'POST'
+    ) {
+      try {
+        const body = await readJsonBody(req);
+        const result = await setPauseNewFire(admin, Boolean(body.paused), body.reason);
+        return json(req, res, result.ok ? 200 : 503, result);
+      } catch {
+        return json(req, res, 400, { ok: false, error: 'invalid_json' });
+      }
+    }
+    if ((url === '/api/admin/vouchers' || url === '/admin/vouchers') && req.method === 'GET') {
+      return json(req, res, 200, await adminListVouchers());
+    }
+    if ((url === '/api/admin/vouchers' || url === '/admin/vouchers') && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const result = await adminCreateVoucher(admin, body);
+        return json(req, res, result.ok ? 200 : 400, result);
+      } catch {
+        return json(req, res, 400, { ok: false, error: 'invalid_json' });
+      }
+    }
+    if ((url === '/api/admin/bonuses' || url === '/admin/bonuses') && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const result = await adminIssueBonus(admin, body);
+        logInfo('admin_bonus', {
+          result: result.ok ? 'ok' : result.error || 'failed',
+          target_email: result.target_email || null,
+          amount_tfc: result.amount_tfc ?? null,
+        });
+        return json(req, res, result.ok ? 200 : 400, result);
+      } catch {
+        logError('admin_bonus', { result: 'invalid_json', target_email: null, amount_tfc: null });
+        return json(req, res, 400, { ok: false, error: 'invalid_json' });
+      }
+    }
+    if ((url === '/api/admin/payments' || url === '/admin/payments') && req.method === 'GET') {
+      return json(req, res, 200, await adminListPayments());
+    }
+    const refundDec = url.match(/^\/(?:api\/)?admin\/payments\/([^/]+)\/refund-decision$/);
+    if (refundDec && req.method === 'POST') {
+      try {
+        const body = await readJsonBody(req);
+        const result = await adminRefundDecision(admin, decodeURIComponent(refundDec[1]), body);
+        return json(req, res, result.ok ? 200 : result.status || 400, result);
+      } catch {
+        return json(req, res, 400, { ok: false, error: 'invalid_json' });
+      }
+    }
+    if ((url === '/api/admin/monitor' || url === '/admin/monitor') && req.method === 'GET') {
+      return json(req, res, 200, await adminMonitor());
+    }
+    if ((url === '/api/admin/monitor/run' || url === '/admin/monitor/run') && req.method === 'POST') {
+      return json(req, res, 200, await adminRunMonitor(admin));
+    }
+    const alertAck = url.match(/^\/(?:api\/)?admin\/monitor\/alerts\/([^/]+)\/ack$/);
+    if (alertAck && req.method === 'POST') {
+      const result = await adminAckAlert(admin, decodeURIComponent(alertAck[1]));
+      return json(req, res, result.ok ? 200 : 404, result);
+    }
+    if ((url === '/api/admin/audit' || url === '/admin/audit') && req.method === 'GET') {
+      return json(req, res, 200, await adminListAudit());
+    }
+    return json(req, res, 404, { ok: false, error: 'admin_route_not_found' });
+  }
+
+  // ---------- Member support tickets / vouchers ----------
+  if ((url === '/api/support/tickets' || url === '/support/tickets') && req.method === 'GET') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    return json(req, res, 200, await listMemberTickets(userId));
+  }
+  if ((url === '/api/support/tickets' || url === '/support/tickets') && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    try {
+      const body = await readJsonBody(req);
+      const result = await createSupportTicket(userId, body);
+      return json(req, res, result.ok ? 200 : 400, result);
+    } catch {
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
+    }
+  }
+  if ((url === '/api/vouchers/redeem' || url === '/vouchers/redeem') && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    try {
+      const body = await readJsonBody(req);
+      const result = await redeemVoucher(userId, body.code);
+      return json(req, res, result.ok ? 200 : 400, result);
+    } catch {
+      return json(req, res, 400, { ok: false, error: 'invalid_json' });
+    }
+  }
+
   return json(req, res, 404, {
     ok: false,
     error: 'not_found',
     hint: 'Use /api/health or /api/readiness',
   });
-});
+}
 
 server.on('clientError', (err, socket) => {
   logError('client_error', { message: err.message });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -11,6 +11,11 @@ import {
 import { Redirect, Link, router } from 'expo-router';
 import { useAuth } from '../../src/lib/auth/AuthProvider';
 import { isLocalDeskHost } from '../../src/lib/auth/localDesk';
+import {
+  ensureMemberTokenFromSupabase,
+  readMemberToken,
+} from '../../src/lib/auth/memberDesk';
+import { env } from '../../src/config/env';
 import {
   getCredentialStatuses,
   isGoogleAuthConfigured,
@@ -33,7 +38,9 @@ export default function LoginScreen() {
     signUpWithEmail,
     signInLocalDesk,
     signInCaptain,
+    signOut,
   } = useAuth();
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [captainPassword, setCaptainPassword] = useState('');
@@ -44,16 +51,62 @@ export default function LoginScreen() {
   const localHost = isLocalDeskHost();
   const supabaseReady = isSupabaseConfigured();
   const googleReady = configured && isGoogleAuthConfigured();
+  const [adminHome, setAdminHome] = useState(false);
+  const [homeReady, setHomeReady] = useState(false);
 
-  if (!loading && user) {
-    const home =
-      localDesk || captainDesk
-        ? '/app/admin'
-        : Platform.OS === 'web'
-          ? '/dashboard-preview'
-          : '/app';
-    return <Redirect href={home} />;
+  useEffect(() => {
+    if (loading || !user) {
+      setHomeReady(false);
+      return;
+    }
+    if (localDesk || captainDesk) {
+      setAdminHome(true);
+      setHomeReady(true);
+      return;
+    }
+    let alive = true;
+    void (async () => {
+      try {
+        const token = (await ensureMemberTokenFromSupabase()) || readMemberToken();
+        if (!token) {
+          if (alive) {
+            setSignedInEmail(user.email || null);
+            setAdminHome(false);
+            setHomeReady(true);
+          }
+          return;
+        }
+        const base =
+          env.apiBaseUrl.replace(/\/$/, '') ||
+          (typeof window !== 'undefined' ? window.location.origin : '');
+        const res = await fetch(`${base}/api/member/session`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          admin?: boolean;
+          email?: string;
+        };
+        if (alive) {
+          setSignedInEmail(data.email || user.email || null);
+          setAdminHome(Boolean(data.admin));
+          setHomeReady(true);
+        }
+      } catch {
+        if (alive) {
+          setAdminHome(false);
+          setHomeReady(true);
+        }
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [loading, user, localDesk, captainDesk]);
+
+  if (!loading && user && homeReady && (adminHome || localDesk || captainDesk)) {
+    return <Redirect href="/app/admin" />;
   }
+  if (!loading && user && !homeReady) return null;
 
   const onGoogle = async () => {
     setBusy(true);
@@ -113,6 +166,36 @@ export default function LoginScreen() {
         </Link>
         <Text style={styles.tag}>{brandCopy.primary}</Text>
         <Text style={styles.sub}>{brandCopy.secondary}</Text>
+        <Text style={styles.uprmHint}>
+          Admin emails open Admin Command OS. Traders continue to UPRM Home.
+        </Text>
+        {user && homeReady && !adminHome ? (
+          <View style={styles.sessionBox}>
+            <Text style={styles.sessionText}>
+              Signed in as {signedInEmail || user.email || 'this account'}. That
+              account is a trader, so Admin Command OS stays blocked. Sign in
+              with the admin email, or sign out first.
+            </Text>
+            <Pressable
+              style={styles.localBtn}
+              onPress={() => {
+                void signOut();
+              }}
+            >
+              <Text style={styles.localBtnText}>Sign out this account</Text>
+            </Pressable>
+            <Pressable
+              style={styles.googleBtn}
+              onPress={() =>
+                router.replace(
+                  Platform.OS === 'web' ? '/dashboard-preview' : '/app',
+                )
+              }
+            >
+              <Text style={styles.googleBtnText}>Continue to trader home</Text>
+            </Pressable>
+          </View>
+        ) : null}
 
         {supabaseReady ? (
           <View style={styles.emailBlock}>
@@ -265,6 +348,28 @@ const styles = StyleSheet.create({
     fontFamily: 'Inter_400Regular',
     fontSize: 15,
     color: colors.textMuted,
+  },
+  uprmHint: {
+    marginTop: 10,
+    fontFamily: 'JetBrainsMono_400Regular',
+    fontSize: 11,
+    lineHeight: 16,
+    color: colors.goldLight,
+  },
+  sessionBox: {
+    marginTop: 16,
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.gold,
+    backgroundColor: 'rgba(212,175,55,0.08)',
+    gap: 8,
+  },
+  sessionText: {
+    fontFamily: 'Inter_500Medium',
+    fontSize: 13,
+    lineHeight: 18,
+    color: colors.text,
   },
   emailBlock: { marginTop: 24, gap: 10 },
   modeRow: { flexDirection: 'row', gap: 8, marginBottom: 4 },
