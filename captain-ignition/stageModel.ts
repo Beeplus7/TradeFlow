@@ -18,12 +18,12 @@ export const STAGE_LABELS = [
   'Simulation',
   'Assessment',
   'TFC Holds',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Legacy/UPRM',
+  'Day 1',
+  'Day 2',
+  'Day 3',
+  'Day 4',
+  'Day 5',
+  'Legacy/Cash-out',
 ] as const;
 
 export const ASSESSMENT_GATE = 68;
@@ -52,11 +52,26 @@ export function journeySplit(amount: number) {
   return { simulator, journey, safety, dailyCap: dailyCapGbp(amount) };
 }
 
+export function planFeasibilityScore(amount: number, target: number) {
+  if (!(amount > 0) || !(target > 0)) return 0;
+  const ratio = target / amount;
+  if (ratio <= 0.25) return 88;
+  if (ratio <= 0.4) return 78;
+  if (ratio <= 0.6) return 68;
+  if (ratio <= 0.8) return 52;
+  if (ratio <= 1) return 40;
+  return 24;
+}
+
 export function feasibilityScore(amount: number, target: number) {
+  const plan = planFeasibilityScore(amount, target);
   const r = amount > 0 ? target / amount : 1;
-  if (r <= 0.25) return { label: 'Possible', score: 82, decision: 'GO' as const };
-  if (r <= 0.6) return { label: 'Tight', score: 68, decision: 'GO' as const };
-  return { label: 'Unrealistic', score: 31, decision: 'NO_GO' as const };
+  const score = r > 1 ? Math.min(plan, ASSESSMENT_GATE - 1) : plan;
+  return {
+    label: r > 1 ? 'Unrealistic' : score >= 74 ? 'Possible' : score >= ASSESSMENT_GATE ? 'Tight' : 'Unrealistic',
+    score,
+    decision: score >= ASSESSMENT_GATE && r <= 1 ? ('GO' as const) : ('NO_GO' as const),
+  };
 }
 
 export function assessmentGate(score: number) {

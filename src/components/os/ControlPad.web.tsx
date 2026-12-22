@@ -13,12 +13,12 @@ const STAGES = [
   'Simulation',
   'Assessment',
   'TFC Holds',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Legacy / UPRM',
+  'Day 1',
+  'Day 2',
+  'Day 3',
+  'Day 4',
+  'Day 5',
+  'Legacy / Cash-out',
 ];
 
 const BOTS: { name: string; slug: string; icon: string }[] = [
@@ -36,6 +36,7 @@ type JourneySnap = {
   id: string;
   name: string;
   stage: number;
+  stageLabel?: string;
   paused: boolean;
   pl: number;
   amount: number;
@@ -114,6 +115,7 @@ export function ControlPad() {
           id: String(selected.id),
           name: String(selected.name || 'Journey'),
           stage: Number(selected.stage_index) || 0,
+          stageLabel: String(selected.stage_label || ''),
           paused: Boolean(selected.paused),
           pl: Number(selected.paper_pl_gbp) || 0,
           amount: Number(selected.amount_gbp) || 0,
@@ -180,7 +182,7 @@ export function ControlPad() {
     router.push(href as never);
   };
 
-  const stage = journey ? STAGES[journey.stage] || 'Ignition' : 'UPRM';
+  const stage = journey ? journey.stageLabel || STAGES[journey.stage] || 'Ignition' : 'UPRM';
   const pl = journey ? `${journey.pl >= 0 ? '+' : '−'}£${Math.abs(journey.pl).toFixed(2)}` : '—';
   const held = Boolean(journey?.paused) || killed;
   const status = killed ? 'Kill-switch on' : journey?.paused ? 'Paused' : 'Live';

@@ -43,6 +43,11 @@ export type ApiJourney = {
   daily_cap_gbp: number;
   daily_cap_used_pct: number;
   assessment_score: number;
+  plan_score?: number | null;
+  market_score?: number | null;
+  gate_status?: string | null;
+  day_dates?: Array<string | null>;
+  legacy_date?: string | null;
   guardian_threshold: number;
   deployment: { simulator: number; journey: number; safety: number };
   held_tfc?: number;

@@ -21,7 +21,7 @@ async function api(action: string, args: Record<string, unknown>) {
 type Rec = { id: string; value: Record<string, unknown> };
 
 /* ---------- domain ---------- */
-const STAGES = ["Ignition","Market Scan","Simulation","Assessment","TFC Holds","Monday","Tuesday","Wednesday","Thursday","Friday","Legacy / UPRM"];
+const STAGES = ["Ignition","Market Scan","Simulation","Assessment","TFC Holds","Day 1","Day 2","Day 3","Day 4","Day 5","Legacy / Cash-out"];
 const BOT_NAME_TO_SLUG: Record<string, string> = {
   "Eyes Boat": "eyes-boat",
   "Elite Tracker": "journey",
@@ -61,6 +61,11 @@ type Journey = {
   stage: number; paused: boolean; pl: number; score: number; winLow: number; winHigh: number;
   capUsedPct: number; status: string; history: number[]; split: [number, number, number];
   heldTfc?: number;
+  stageLabel?: string;
+  dayDates?: Array<string | null>;
+  planScore?: number | null;
+  marketScore?: number | null;
+  gateStatus?: string | null;
 };
 type FeedEvent = { id: string; recId?: string; journeyId: string; bot: string; text: string; time: string; kind: string };
 type Signal = {
@@ -134,6 +139,11 @@ function mapJourney(j: ApiJourney): Journey {
     history: j.pl_history?.length ? j.pl_history : [0],
     split: [10, 70, 20],
     heldTfc: Number(j.held_tfc) || 0,
+    stageLabel: j.stage_label,
+    dayDates: j.day_dates,
+    planScore: j.plan_score ?? null,
+    marketScore: j.market_score ?? null,
+    gateStatus: j.gate_status ?? null,
   };
 }
 
@@ -498,7 +508,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
   };
 
   const advanceStage = () => {
-    if (sel.stage >= STAGES.length - 1) { flash(`${sel.name} is already at Legacy / UPRM — the final stage.`); return; }
+    if (sel.stage >= STAGES.length - 1) { flash(`${sel.name} is already at Legacy / Cash-out — the final stage.`); return; }
     const next = sel.stage + 1;
     const gain = Math.round((sel.target / 9 + Math.random() * 1.4) * 100) / 100;
     const pl = Math.round((sel.pl + gain) * 100) / 100;
@@ -889,7 +899,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
             <div className="flex flex-wrap items-center gap-2">
               <Activity size={20} className="text-[var(--gold)]" />
               <h2 className="font-cond text-2xl font-bold uppercase tracking-wide">Analytical — {sel.name}</h2>
-              <span className="text-xs font-bold text-[var(--muted)]">{sel.market} · {STAGES[sel.stage]}</span>
+              <span className="text-xs font-bold text-[var(--muted)]">{sel.market} · {sel.stageLabel || STAGES[sel.stage]}</span>
               <span className="ml-auto rounded-full bg-[var(--gold)]/15 px-2 py-0.5 text-[11px] font-extrabold text-[var(--gold2)]">PAPER</span>
             </div>
 
@@ -929,7 +939,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                 </div>
                 <div>
                   <div className="flex justify-between gap-2"><dt>Assessment score <span className="text-[var(--muted)]">(gate 68%)</span></dt>
-                    <dd className={sel.score >= 68 ? "text-[var(--green)]" : "text-[var(--amber)]"}>{sel.score}% {sel.score >= 68 ? "· gate passed" : "· below gate"}</dd></div>
+                    <dd className={sel.score >= 68 ? "text-[var(--green)]" : "text-[var(--amber)]"}>{sel.score}% {sel.gateStatus === "awaiting_approval" ? "· OPEN AWAITING APPROVAL" : sel.score >= 68 ? "· gate passed" : "· below gate"}{sel.planScore != null && sel.marketScore != null ? ` · plan ${sel.planScore}% · market ${sel.marketScore}%` : ""}</dd></div>
                   <div className="relative mt-1 h-2 rounded-full bg-white/10">
                     <div className={`h-full rounded-full ${sel.score >= 68 ? "bg-[var(--green)]" : "bg-[var(--amber)]"}`} style={{ width: `${sel.score}%` }} />
                     <span aria-hidden className="absolute top-[-3px] h-[14px] w-[2px] bg-white" style={{ left: "68%" }} />
@@ -954,11 +964,13 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
             </div>
 
             <div className="mt-4 grid grid-cols-5 gap-1.5 sm:gap-2.5">
-              {["Mon", "Tue", "Wed", "Thu", "Fri"].map((d, i) => {
+              {["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"].map((d, i) => {
                 const st = dayStatus(i);
+                const date = sel.dayDates?.[i];
                 return (
                   <div key={d} className={`rounded-2xl border bg-black/25 px-1 py-3 text-center ${st.cls.split(" ")[1]}`}>
                     <p className="font-cond text-lg font-bold leading-none sm:text-xl">{d}</p>
+                    <p className="mt-1 text-[11px] font-bold text-[var(--muted)]">{date || "Date set when gate opens"}</p>
                     <p className="mt-1 text-[11px] font-bold text-[var(--muted)]">cap {gbp(dailyCap)}</p>
                     <p className={`text-[11px] font-extrabold ${st.cls.split(" ")[0]}`}>{st.label}</p>
                   </div>
@@ -1033,7 +1045,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
               <div className="min-w-[150px] flex-1 rounded-2xl border border-[var(--gold)]/60 bg-[var(--gold)]/[.07] px-4 py-3">
                 <p className="text-[11px] font-extrabold uppercase tracking-widest text-[var(--muted)]">PnL today · {sel.name}</p>
                 <p className={`font-cond mt-0.5 text-2xl font-extrabold leading-none ${sel.pl >= 0 ? "text-[var(--green)]" : "text-[var(--red)]"}`}>{signed(sel.pl)}</p>
-                <p className="mt-1 text-xs font-bold text-[var(--muted)]">of {signed(sel.target)} target · {STAGES[sel.stage]}</p>
+                <p className="mt-1 text-xs font-bold text-[var(--muted)]">of {signed(sel.target)} target · {sel.stageLabel || STAGES[sel.stage]}</p>
               </div>
             </div>
 
@@ -1072,7 +1084,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
               })}
             </div>
             <p className="mt-3 text-sm font-semibold text-[var(--muted)]">
-              Portfolio note: {sel.name} is at {STAGES[sel.stage]} with {gbp(capUsed)} of the {gbp(dailyCap)} daily cap used.
+              Portfolio note: {sel.name} is at {sel.stageLabel || STAGES[sel.stage]} with {gbp(capUsed)} of the {gbp(dailyCap)} daily cap used.
               Safety reserve {gbp(journeyMoney.safety)} stays in this journey's TFC holds. Wallet held total is separate. Everything here is simulated paper trading.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
@@ -1112,7 +1124,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                     <tr key={j.id} className={`border-b border-white/10 ${j.id === sel.id ? "text-[var(--gold2)]" : ""}`}>
                       <td className="py-2.5 pr-2"><button className="font-extrabold underline-offset-2 hover:underline" onClick={() => switchTrade(j.id)}>{j.name}</button></td>
                       <td className="py-2.5 pr-2">{j.market} {gbp(j.amount)}</td>
-                      <td className="py-2.5 pr-2">{STAGES[j.stage]}</td>
+                      <td className="py-2.5 pr-2">{j.stageLabel || STAGES[j.stage]}</td>
                       <td className={`py-2.5 pr-2 ${j.pl >= 0 ? "text-[var(--green)]" : "text-[var(--red)]"}`}>{signed(j.pl)}</td>
                       <td className="py-2.5 pr-2">{j.score}%</td>
                       <td className="py-2.5">{j.paused ? "Paused" : "Running"}</td>
@@ -1143,7 +1155,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
             <span className="flex min-w-0 items-center gap-2 lg:max-w-[16rem] lg:shrink-0">
               <span className={`h-3 w-3 shrink-0 rounded-full ${sel.paused || killed ? "bg-[var(--amber)]" : "bg-[var(--gold)] blink"}`} />
               <span className="min-w-0">
-                <b className="font-cond block truncate text-sm leading-none sm:text-base">{sel.name} · {STAGES[sel.stage]}</b>
+                <b className="font-cond block truncate text-sm leading-none sm:text-base">{sel.name} · {sel.stageLabel || STAGES[sel.stage]}</b>
                 <span className="text-[11px] font-bold text-[var(--muted)]">{sel.paused || killed ? "held" : "live"} · paper {signed(sel.pl)}</span>
               </span>
             </span>

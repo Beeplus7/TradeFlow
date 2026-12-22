@@ -3,6 +3,7 @@ import { captainSchemaReady } from './captainSchema.mjs';
 import { loadProductionGates } from './productionGates.mjs';
 import { igniteCaptain } from './captainIgnition.mjs';
 import { journeyMoney, journeyNameForIndex, letterForIndex } from './journeyLetters.mjs';
+import { dateForStage, formatDayLabel, waitingDateLabel } from './journeyDates.mjs';
 
 const STAGES_UI = [
   'Ignition',
@@ -10,12 +11,12 @@ const STAGES_UI = [
   'Simulation',
   'Assessment',
   'TFC Holds',
-  'Monday',
-  'Tuesday',
-  'Wednesday',
-  'Thursday',
-  'Friday',
-  'Legacy / UPRM',
+  'Day 1',
+  'Day 2',
+  'Day 3',
+  'Day 4',
+  'Day 5',
+  'Legacy / Cash-out',
 ];
 
 const STAGE_DB = [
@@ -81,6 +82,14 @@ function buildAnalyticalSummary(j) {
 function mapJourneyRow(j, ordinal, heldTfc = 0) {
   const idx = stageToIndex(j.current_stage);
   const summary = buildAnalyticalSummary(j);
+  const dayDates = [j.day1_date, j.day2_date, j.day3_date, j.day4_date, j.day5_date];
+  const pretty = formatDayLabel(j.current_stage, j);
+  const stageDate = dateForStage(j, j.current_stage);
+  const stageLabel = pretty
+    ? stageDate
+      ? pretty
+      : `${pretty} · ${waitingDateLabel()}`
+    : STAGES_UI[idx] || 'Ignition';
   return {
     id: j.id,
     letter: letterForIndex(ordinal),
@@ -90,11 +99,23 @@ function mapJourneyRow(j, ordinal, heldTfc = 0) {
     status: j.status,
     paused: j.status === 'paused',
     stage_index: idx,
-    stage_label: STAGES_UI[idx] || 'Ignition',
+    stage_label: stageLabel,
+    day_dates: dayDates,
+    legacy_date: j.legacy_date || null,
+    plan_score: j.plan_score ?? null,
+    market_score: j.market_score ?? null,
+    gate_status: j.gate_status || 'hold',
+    scan_keep: Boolean(j.scan_keep),
+    score_expires_at: j.score_expires_at || null,
+    approval_expires_at: j.approval_expires_at || null,
     status_line:
       j.stage_status === 'paused'
-        ? `Paused at ${STAGES_UI[idx]} — place saved in Supabase.`
-        : `${STAGES_UI[idx]} — Captain journey ${j.status}.`,
+        ? `Paused at ${stageLabel} — place saved in Supabase.`
+        : j.current_stage === 'assessment' && (j.gate_status || 'hold') === 'awaiting_approval'
+          ? `Assessment gate OPEN AWAITING APPROVAL — score ${Number(j.assessment_score) || 0}%.`
+          : j.current_stage === 'assessment'
+            ? `Assessment HOLD ${Number(j.assessment_score) || 0}% — Date set when gate opens.`
+            : `${stageLabel} — Captain journey ${j.status}.`,
     ...summary,
     raw: j,
   };

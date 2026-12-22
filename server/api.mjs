@@ -63,6 +63,11 @@ import {
   resumeCaptain,
   resumeJourneyByIdCaptain,
 } from './captainIgnition.mjs';
+import {
+  approveAssessmentGate,
+  keepScanningJourney,
+  pauseAssessmentScan,
+} from './gateScan.mjs';
 import { completeJourneyDay, loadUpRmDesk, updateDisplayName } from './uprmDesk.mjs';
 import {
   listAnalyticalJourneys,
@@ -637,6 +642,42 @@ async function handleApiRequest(req, res) {
     if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
     const result = await getCaptainJourney(userId, captainJourneyGet[1]);
     const code = result.ok ? 200 : result.status === 403 ? 403 : 404;
+    return json(req, res, code, result);
+  }
+
+  const captainKeepScan = url.match(/^\/api\/captain\/journeys\/([^/]+)\/keep-scan$/);
+  if (captainKeepScan && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    const result = await keepScanningJourney(userId, captainKeepScan[1]);
+    const code = result.ok ? 200 : result.status === 403 ? 403 : 409;
+    return json(req, res, code, result);
+  }
+
+  const captainApprove = url.match(/^\/api\/captain\/journeys\/([^/]+)\/approve$/);
+  if (captainApprove && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    const result = await approveAssessmentGate(userId, captainApprove[1]);
+    const code = result.ok ? 200 : result.error === 'insufficient_tfc' ? 402 : result.status === 403 ? 403 : 409;
+    return json(req, res, code, result);
+  }
+
+  const captainPauseScan = url.match(/^\/api\/captain\/journeys\/([^/]+)\/pause-scan$/);
+  if (captainPauseScan && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    const result = await pauseAssessmentScan(userId, captainPauseScan[1]);
+    const code = result.ok ? 200 : result.status === 403 ? 403 : 409;
     return json(req, res, code, result);
   }
 

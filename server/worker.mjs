@@ -3,6 +3,7 @@
  */
 import { adminRunMonitor } from './adminCommand.mjs';
 import { backupAgeStatus, newerProofAt, readBackupProof } from './backupProof.mjs';
+import { runDueAssessmentScans } from './gateScan.mjs';
 
 const INTERVAL_MS = 60_000;
 const MONITOR_EVERY_MS = 5 * 60_000;
@@ -18,6 +19,12 @@ const tick = async () => {
   const proofAt = newerProofAt(fileProof?.proof_at || null, process.env.TRADEFLOW_GATE_BACKUP_PROOF_AT?.trim() || null);
   const age = backupAgeStatus(proofAt);
   console.log(`tradeflow-worker backup_age_hours=${age.backup_age_hours ?? 'none'} backup_age_alert=${age.backup_age_alert}`);
+  try {
+    const scans = await runDueAssessmentScans();
+    console.log(`tradeflow-worker assessment_scans=${scans.scanned ?? 0}`);
+  } catch (err) {
+    console.log(`tradeflow-worker assessment_scan_error ${err instanceof Error ? err.message : 'failed'}`);
+  }
   if (Date.now() - lastMonitor < MONITOR_EVERY_MS) return;
   lastMonitor = Date.now();
   try {

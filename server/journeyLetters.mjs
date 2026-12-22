@@ -14,12 +14,12 @@ const STAGE_LABELS = {
   simulation: 'Simulation',
   assessment: 'Assessment',
   tfc_holds: 'TFC Holds',
-  monday: 'Monday',
-  tuesday: 'Tuesday',
-  wednesday: 'Wednesday',
-  thursday: 'Thursday',
-  friday: 'Friday',
-  legacy_uprm: 'Legacy/UPRM',
+  monday: 'Day 1',
+  tuesday: 'Day 2',
+  wednesday: 'Day 3',
+  thursday: 'Day 4',
+  friday: 'Day 5',
+  legacy_uprm: 'Legacy/Cash-out',
 };
 
 export function stageLabel(stage) {

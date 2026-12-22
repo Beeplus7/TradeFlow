@@ -20,6 +20,7 @@ import {
 import { StageExplainer, seenStageKey } from "./StageExplainer";
 import { buildGuardianExplainer, buildStageExplainer } from "./stageExplainers";
 import { ASSESSMENT_GATE, assessmentGate, stageIndex, stageLabel } from "./stageModel";
+import { dayCardLabel, stageDisplay, waitingDateLabel } from "./dayLabels";
 import type { LedgerEntry } from "./types";
 
 type Step = UiStep;
@@ -36,8 +37,8 @@ const PACKS = [
   { pack_gbp: 99, tfc: 9900, label: "Pro · 9,900" },
   { pack_gbp: 299, tfc: 29900, label: "Elite · 29,900" },
 ];
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri"];
-const STAGES = ["Ignition", "Market Scan", "Simulation", "Assessment", "TFC Holds", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Legacy/UPRM"];
+const DAYS = ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5"];
+const STAGES = ["Ignition", "Market Scan", "Simulation", "Assessment", "TFC Holds", "Day 1", "Day 2", "Day 3", "Day 4", "Day 5", "Legacy/Cash-out"];
 const FLEET = [
   { name: "Eyes Boat", role: "Scanning the water for movement", icon: Eye },
   { name: "Elite Tracker", role: "Tracking the strongest names", icon: Crosshair },
@@ -114,9 +115,10 @@ function selectedJourneyQuery() {
 
 function feasibility(amount: number, target: number) {
   const r = amount > 0 ? target / amount : 1;
-  if (r <= 0.25) return { label: "Possible", score: 82, color: "var(--good)", note: "A modest target against this deployment. Still not guaranteed — markets move, and the Guardian can stop the journey early." };
-  if (r <= 0.6) return { label: "Tight", score: 68, color: "var(--warn)", note: "Achievable on a good week, but there is little room for a bad day. The plan protects capital first and chases the target second." };
-  return { label: "Unrealistic", score: 31, color: "var(--bad)", note: "That return on this deployment by Friday would need exceptional luck. The Captain recommends a smaller target or a larger deployment." };
+  if (r > 1) return { label: "Unrealistic", score: 24, color: "var(--bad)", note: "Target is above the amount. The Captain requires a re-plan. The total score stays below the 68% gate." };
+  if (r <= 0.25) return { label: "Possible", score: 88, color: "var(--good)", note: "A modest target against this deployment. Still not guaranteed — markets move, and the Guardian can stop the journey early." };
+  if (r <= 0.6) return { label: "Tight", score: 68, color: "var(--warn)", note: "Plan feasibility is only half the score. Market strength from the scan can still move the total." };
+  return { label: "Unrealistic", score: 40, color: "var(--bad)", note: "That return on this deployment is a tight plan. Keep scanning can still change the market half of the score." };
 }
 
 export default function App() {
@@ -145,6 +147,12 @@ export default function App() {
   const [answers, setAnswers] = useState<Answers>({ market: "", amount: 0, target: 0, guardian: 15 });
   const [currentStage, setCurrentStage] = useState("ignition");
   const [assessmentScore, setAssessmentScore] = useState(0);
+  const [planScore, setPlanScore] = useState<number | null>(null);
+  const [marketScore, setMarketScore] = useState<number | null>(null);
+  const [gateStatus, setGateStatus] = useState("hold");
+  const [approvalExpiresAt, setApprovalExpiresAt] = useState<string | null>(null);
+  const [dayDates, setDayDates] = useState<Array<string | null>>([null, null, null, null, null]);
+  const [legacyDate, setLegacyDate] = useState<string | null>(null);
   const [explainerRepeat, setExplainerRepeat] = useState(false);
   const [holdsPlaced, setHoldsPlaced] = useState(false);
   const [fleetDone, setFleetDone] = useState(0);
@@ -187,6 +195,12 @@ export default function App() {
     setAnswers({ market: mapped.market, amount: mapped.amount, target: mapped.target, guardian: mapped.guardian });
     setCurrentStage(String(j.current_stage || "ignition"));
     setAssessmentScore(Number(j.assessment_score ?? mapped.score ?? 0));
+    setPlanScore(j.plan_score == null ? null : Number(j.plan_score));
+    setMarketScore(j.market_score == null ? null : Number(j.market_score));
+    setGateStatus(String(j.gate_status || "hold"));
+    setApprovalExpiresAt(j.approval_expires_at || null);
+    setDayDates([j.day1_date || null, j.day2_date || null, j.day3_date || null, j.day4_date || null, j.day5_date || null]);
+    setLegacyDate(j.legacy_date || null);
     setStep(journeyToUiStep(j));
     setPaused(j.status === "paused");
     setHoldsPlaced(holdsPlacedFromJourney(j));
@@ -275,6 +289,11 @@ export default function App() {
     target: answers.target,
     guardian: answers.guardian,
     score: assessmentScore || feas.score,
+    planScore: planScore ?? undefined,
+    marketScore: marketScore ?? undefined,
+    gateStatus,
+    approvalExpiresAt,
+    day1Date: dayDates[0],
     market: answers.market,
     held: held.simulator + held.journey + held.safety,
     available,
@@ -310,7 +329,9 @@ export default function App() {
       : step === "fleet" ? (fleetDone >= 4 ? "Assessment Bot scoring feasibility, GO / NO-GO…" : "Simulator Bot running your paper journey Mon–Fri…")
       : holdsPlaced
         ? dayIndex >= 5 ? "Legacy/UPRM — journey complete, results banked to your record." : `${STAGES[5 + dayIndex]} — paper journey running, daily cap ${gbp(split.journey / 5)}, Guardian at ${answers.guardian}%.`
-        : "Assessment in — waiting on TFC holds to arm Monday.";
+        : gateStatus === "awaiting_approval"
+          ? "Assessment gate OPEN AWAITING APPROVAL — approve within 12 hours. Trading does not start until you approve."
+          : "Assessment HOLD — Date set when gate opens. Keep scanning, pause, or re-plan.";
 
   /* ---------- market scan animation ---------- */
   useEffect(() => {
@@ -511,19 +532,20 @@ export default function App() {
   async function answerGuardian(n: number) {
     if (!token || !journeyId) return;
     setAnswers((a) => ({ ...a, guardian: n }));
-    const score = feasibility(answers.amount, answers.target).score;
-    setAssessmentScore(score);
     setCurrentStage("assessment");
     setExplainerRepeat(false);
-    setStep(assessmentGate(score).pass ? "permission" : "result");
     try {
-      await apiPost("/api/captain/advance", token, {
+      const res = await apiPost<{ journey?: ApiJourney; score?: { total?: number; pass?: boolean } }>("/api/captain/advance", token, {
         action: "answers",
         journey_id: journeyId,
         amount_gbp: answers.amount,
         target_return_gbp: answers.target,
         guardian_threshold: n,
       });
+      if (res.journey) hydrateJourney(res.journey);
+      const score = Number(res.journey?.assessment_score ?? res.score?.total ?? 0);
+      setAssessmentScore(score);
+      setStep(assessmentGate(score).pass ? "permission" : "result");
     } catch (e) {
       setNotice(e instanceof Error ? e.message : "assessment_failed");
     }
@@ -536,6 +558,34 @@ export default function App() {
     if (customMode === "amount") answerAmount(n); else answerTarget(n);
   }
 
+  async function keepScanning() {
+    if (!token || !journeyId) return;
+    try {
+      const res = await apiPost<{ journey?: ApiJourney; score?: { plan?: number; market?: number; total?: number } }>(
+        `/api/captain/journeys/${journeyId}/keep-scan`,
+        token,
+      );
+      if (res.journey) hydrateJourney(res.journey);
+      setNotice(
+        `Scan updated. Plan ${res.score?.plan ?? res.journey?.plan_score ?? "—"}% · market ${res.score?.market ?? res.journey?.market_score ?? "—"}% · total ${res.score?.total ?? res.journey?.assessment_score ?? "—"}%.`,
+      );
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "keep_scan_failed");
+    }
+  }
+
+  async function pauseHold() {
+    if (!token || !journeyId) return;
+    try {
+      const res = await apiPost<{ journey?: ApiJourney }>(`/api/captain/journeys/${journeyId}/pause-scan`, token);
+      if (res.journey) hydrateJourney(res.journey);
+      setPaused(true);
+      setNotice("Journey paused. Keep scanning is off. Dates stay unset until the gate opens.");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "pause_failed");
+    }
+  }
+
   async function placeHolds() {
     if (!token || !journeyId || holdsPlaced) return;
   if (available < answers.amount) {
@@ -545,9 +595,8 @@ export default function App() {
     }
     try {
       const res = await apiPost<{ journey?: ApiJourney; holds?: Record<string, number> }>(
-        "/api/tfc/holds",
+        `/api/captain/journeys/${journeyId}/approve`,
         token,
-        { journey_id: journeyId, amount_gbp: answers.amount },
       );
       if (res.journey) hydrateJourney(res.journey);
       setHoldsPlaced(true);
@@ -558,10 +607,10 @@ export default function App() {
         market: answers.market,
         amount: answers.amount,
         target: answers.target,
-        stage: "TFC holds placed — Monday armed",
+        stage: "Gate approved — Day 1 dated",
         when: new Date().toLocaleDateString(),
       });
-      setNotice("TFC holds placed — paper journey armed for Monday. Wallet updated from server ledger.");
+      setNotice("Gate approved. TFC holds locked on this journey. Day 1 date written. Wallet updated from server ledger.");
       await syncProduction();
     } catch (e) {
       const err = e as { body?: { error?: string; needs_pack?: boolean; journey?: ApiJourney } };
@@ -631,8 +680,8 @@ export default function App() {
     setCurrentStage(nextStage);
     setExplainerRepeat(false);
     if (next >= 5) {
-      rememberJourney("Journey complete — Legacy/UPRM");
-      setNotice("Friday complete. Journey banked to Legacy/UPRM in your saved record.");
+      rememberJourney("Journey complete — Legacy/Cash-out");
+      setNotice("Day 5 complete. Journey banked to Legacy/Cash-out in your saved record.");
     } else {
       setNotice(`${STAGES[5 + next]} — paper journey advanced (prototype simulation).`);
     }
@@ -858,7 +907,7 @@ export default function App() {
                   className="text-[11px] font-black tracking-widest text-[var(--gold)]"
                   data-testid="captain-answers-summary"
                 >
-                  JOURNEY TIMELINE{answers.market ? ` — ${answers.market.toUpperCase()} ${gbp(answers.amount)} · target +${gbp(answers.target)}` : ""} · {stageLabel(currentStage)}
+                  JOURNEY TIMELINE{answers.market ? ` — ${answers.market.toUpperCase()} ${gbp(answers.amount)} · target +${gbp(answers.target)}` : ""} · {stageDisplay(currentStage, { day1_date: dayDates[0], day2_date: dayDates[1], day3_date: dayDates[2], day4_date: dayDates[3], day5_date: dayDates[4], legacy_date: legacyDate }) || stageLabel(currentStage)}
                 </p>
                 <p className="sr-only" data-testid="captain-amount-target">
                   amount £{Number(answers.amount || 0).toFixed(2)} target +£{Number(answers.target || 0).toFixed(2)} stage {stageLabel(currentStage)}
@@ -1036,9 +1085,11 @@ export default function App() {
                 <div className="mt-4 grid grid-cols-5 gap-2">
                   {DAYS.map((d, i) => {
                     const state = !holdsPlaced ? "locked" : i < dayIndex ? "done" : i === dayIndex ? "current" : "locked";
+                    const card = dayCardLabel(i, dayDates);
                     return (
                       <div key={d} className={`rounded-2xl px-2 py-3 text-center ${state === "current" ? "border border-[var(--gold)] bg-[var(--gold)]/15" : "bg-white/5 opacity-70"}`}>
-                        <p className="font-display text-sm font-black sm:text-base">{d}</p>
+                        <p className="font-display text-sm font-black sm:text-base">{card.title}</p>
+                        <p className="mt-0.5 text-[10px] font-bold text-[var(--muted)]">{card.secondary}</p>
                         <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{gbp(split.journey / 5)}</p>
                         <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-extrabold tracking-wide text-[var(--muted)]">
                           {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : <><Lock size={11} /> LOCKED</>}
@@ -1176,13 +1227,20 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="flex items-center gap-2 text-sm font-extrabold"><Gauge size={16} className="text-[var(--gold)]" /> Assessment Bot score</p>
                       <p className="font-display text-2xl font-black" style={{ color: feas.color }}>
-                        {gate.score}% <span className="text-sm">{gate.pass ? "GO" : "HOLD"}</span>
+                        {gate.score}% <span className="text-sm">{gateStatus === "awaiting_approval" || gate.pass ? "OPEN" : "HOLD"}</span>
                       </p>
                     </div>
                     <div className="mt-2 h-3 overflow-hidden rounded-full bg-white/10">
                       <div className="h-full rounded-full transition-all duration-700" style={{ width: `${gate.score}%`, background: feas.color }} />
                     </div>
-                    <p className="mt-2 text-xs font-semibold text-[var(--muted)]">Simulated score from the paper run. Past simulation is not a promise of any return.</p>
+                    <p className="mt-2 text-xs font-semibold text-[var(--muted)]">
+                      Plan feasibility {planScore ?? "—"}% · Market strength {marketScore ?? "—"}% · Total {gate.score}%.
+                      Simulated score from the paper run. Past simulation is not a promise of any return.
+                    </p>
+                    <p className="mt-1 text-xs font-semibold text-[var(--muted)]" data-testid="captain-waiting-dates">
+                      {dayDates[0] ? stageDisplay("monday", { day1_date: dayDates[0] }) : waitingDateLabel()}
+                      {approvalExpiresAt ? ` · Approval expires ${new Date(approvalExpiresAt).toLocaleString("en-GB")}` : ""}
+                    </p>
                   </div>
 
                   {/* split */}
@@ -1222,9 +1280,11 @@ export default function App() {
                   <div className="mt-3 grid grid-cols-5 gap-2">
                     {DAYS.map((d, i) => {
                       const state = !holdsPlaced ? (i === 0 ? "current" : "locked") : i < dayIndex ? "done" : i === dayIndex ? "current" : "locked";
+                      const card = dayCardLabel(i, dayDates);
                       return (
                         <div key={d} className={`rounded-2xl px-2 py-3 text-center ${state === "current" ? "border border-[var(--gold)] bg-[var(--gold)]/15" : "bg-white/5 opacity-70"}`}>
-                          <p className="font-display text-sm font-black sm:text-base">{d}</p>
+                          <p className="font-display text-sm font-black sm:text-base">{card.title}</p>
+                          <p className="mt-0.5 text-[10px] font-bold text-[var(--muted)]">{card.secondary}</p>
                           <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{gbp(split.journey / 5)}</p>
                           <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-extrabold tracking-wide text-[var(--muted)]">
                             {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : <><Lock size={11} /> LOCKED</>}
@@ -1239,13 +1299,22 @@ export default function App() {
                     {!gate.pass && !holdsPlaced ? (
                       <div data-testid="captain-gate-hold">
                         <p className="text-base font-extrabold text-[var(--bad)]">{gate.reason}</p>
-                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Advance is blocked. Change the amount or target, or pause. TFC holds stay closed.</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">
+                          Advance is blocked. {answers.target > answers.amount ? "Target is above the amount — re-plan required. " : ""}
+                          Keep scanning can change the market half of the score. {waitingDateLabel()}. TFC holds stay closed.
+                        </p>
                         <div className="mt-4 flex flex-wrap gap-2.5">
                           <button disabled className="flex items-center gap-2 rounded-full bg-white/10 px-6 py-3.5 text-base font-black opacity-40">
                             Advance blocked — score {gate.score}% is under {ASSESSMENT_GATE}%
                           </button>
-                          <button onClick={startAgain} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
-                            <RotateCcw size={15} /> Re-plot journey
+                          <button data-testid="captain-keep-scanning" onClick={() => void keepScanning()} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-3 text-sm font-black text-[var(--navy)]">
+                            Keep scanning
+                          </button>
+                          <button data-testid="captain-hold-pause" onClick={() => void pauseHold()} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
+                            <Pause size={15} /> Pause
+                          </button>
+                          <button data-testid="captain-hold-replan" onClick={startAgain} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
+                            <RotateCcw size={15} /> Re-plan
                           </button>
                         </div>
                       </div>
@@ -1284,15 +1353,17 @@ export default function App() {
                       </div>
                     ) : (
                       <div>
-                        <p className="text-base font-extrabold">Balance covers it: {available} TFC available.</p>
-                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Placing holds moves {answers.amount} TFC into simulator, journey and safety holds. This starts the simulator — paper only.</p>
+                        <div data-testid="captain-gate-approval">
+                        <p className="text-base font-extrabold">Gate OPEN AWAITING APPROVAL. Balance covers it: {available} TFC available.</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Approving locks {answers.amount} TFC into simulator, journey and safety holds on this journey only, then writes Day 1–5 dates. Trading does not start until you approve. Approval window 12 hours.</p>
                         <div className="mt-4 flex flex-wrap gap-2.5">
-                          <button onClick={placeHolds} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-6 py-3.5 text-base font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
-                            <Flame size={18} strokeWidth={2.6} /> Place TFC Holds / Start Simulator
+                          <button data-testid="captain-approve-gate" onClick={placeHolds} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-6 py-3.5 text-base font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
+                            <Flame size={18} strokeWidth={2.6} /> Approve gate / lock holds
                           </button>
                           <button onClick={startAgain} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
-                            <RotateCcw size={15} /> Re-plot journey
+                            <RotateCcw size={15} /> Re-plan
                           </button>
+                        </div>
                         </div>
                       </div>
                     )}

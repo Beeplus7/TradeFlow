@@ -105,10 +105,14 @@ export async function loadCaptainContext(userId, selectedJourneyId = null) {
     sb.from('tfc_holds').select('journey_id, hold_type, amount_tfc, status').eq('user_id', userId).eq('status', 'active'),
   ]);
 
+  const { formatDayLabel, waitingDateLabel } = await import('./journeyDates.mjs');
   const journeys = (journeysRes.data ?? []).map((row, i) => ({
     ...row,
     letter: letterForIndex(i),
     name: journeyNameForIndex(i),
+    stage_display: formatDayLabel(row.current_stage, row) || stageLabel(row.current_stage),
+    waiting_dates: !row.day1_date,
+    waiting_date_label: waitingDateLabel(),
   }));
   const selected =
     (selectedJourneyId ? journeys.find((j) => j.id === selectedJourneyId) : null) ||
@@ -132,11 +136,24 @@ export async function loadCaptainContext(userId, selectedJourneyId = null) {
     pauseNewFire = false;
   }
 
+  let assessmentScans = [];
+  if (selected?.id) {
+    const { data: scans } = await sb
+      .from('captain_assessment_scans')
+      .select('id, plan_score, market_score, total_score, gate_status, created_at')
+      .eq('journey_id', selected.id)
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(12);
+    assessmentScans = scans ?? [];
+  }
+
   return {
     ok: true,
     profile: profileRes.data,
     journey: selected,
     journeys,
+    assessment_scans: assessmentScans,
     selected_journey_id: selected?.id || null,
     holds_by_journey: heldByJourney,
     held_total_tfc: Object.values(heldByJourney).reduce((s, n) => s + Number(n || 0), 0),
@@ -272,12 +289,22 @@ export async function resumeCaptain(userId) {
   return { ok: true, journey: data };
 }
 
-export function buildMarketScan(marketKey) {
+export function buildMarketScan(marketKey, opts = {}) {
   const key = String(marketKey || 'scan').toLowerCase();
   const row = SCAN_PROTO[key] || SCAN_PROTO.crypto;
+  const now = opts.now instanceof Date ? opts.now : new Date();
+  let items = row.items.map((item) => ({ ...item }));
+  if (opts.vary) {
+    const tick = Math.floor(now.getTime() / 60_000);
+    items = items.map((item, i) => ({
+      ...item,
+      signal: Math.max(40, Math.min(95, Number(item.signal) + ((tick + i * 5) % 11) - 5)),
+    }));
+  }
   return {
     ...row,
-    scanned_at: new Date().toISOString(),
+    items,
+    scanned_at: now.toISOString(),
     label: 'PAPER / SIMULATOR — prototype data, not live exchange prices',
   };
 }
@@ -312,24 +339,22 @@ export async function advanceCaptain(userId, body) {
     const amount = Number(body.amount_gbp);
     const target = Number(body.target_return_gbp);
     const guardian = Number(body.guardian_threshold);
-    const feas = feasibility(amount, target);
-    const patch = {
-      amount_gbp: amount,
-      target_return_gbp: target,
-      guardian_threshold: guardian,
-      feasibility: feas.label,
-      assessment_score: feas.score,
-      assessment_decision: feas.decision,
-      answers: { amount, target, guardian },
-    };
     const { data, error } = await sb.rpc('advance_captain_stage', {
       p_user_id: userId,
       p_stage: 'assessment',
       p_journey_id: journeyId,
-      p_patch: patch,
+      p_patch: {
+        amount_gbp: amount,
+        target_return_gbp: target,
+        guardian_threshold: guardian,
+        answers: { amount, target, guardian },
+      },
     });
     if (error) return { ok: false, error: error.message };
-    return { ok: true, journey: data, feasibility: feas };
+    const { applyAssessmentScore } = await import('./gateScan.mjs');
+    const scored = await applyAssessmentScore(userId, journeyId, { scanKeep: false });
+    if (!scored.ok) return scored;
+    return { ok: true, journey: scored.journey, feasibility: scored.score, score: scored.score };
   }
 
   if (action === 'simulation') {
@@ -359,6 +384,19 @@ export async function advanceCaptain(userId, body) {
         message:
           'New FIRE is temporarily paused by TradeFlow admin. Existing journeys are unaffected. Try again once the pause is lifted.',
       };
+    }
+    const { data: gateJourney } = await sb
+      .from('captain_journeys')
+      .select('id, current_stage, gate_status, assessment_score, score_expires_at, approval_expires_at')
+      .eq('id', journeyId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!gateJourney) return { ok: false, error: 'journey_forbidden', status: 403 };
+    if (gateJourney.gate_status !== 'awaiting_approval' && gateJourney.gate_status !== 'approved') {
+      return { ok: false, error: 'gate_not_awaiting_approval' };
+    }
+    if (Number(gateJourney.assessment_score) < 68) {
+      return { ok: false, error: 'score_below_gate' };
     }
     const amount = Number(body.amount_gbp);
     const { quoteJourneyFee } = await import('./tfcModel.mjs');
@@ -429,6 +467,15 @@ export async function advanceCaptain(userId, body) {
   if (action === 'advance_day') {
     const stage = String(body.stage);
     if (!STAGES.includes(stage)) return { ok: false, error: 'invalid_stage' };
+    const { data: dayJourney } = await sb
+      .from('captain_journeys')
+      .select('gate_status, day1_date')
+      .eq('id', journeyId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!dayJourney?.day1_date || dayJourney.gate_status !== 'approved') {
+      return { ok: false, error: 'gate_not_approved' };
+    }
     const { data, error } = await sb.rpc('advance_captain_stage', {
       p_user_id: userId,
       p_stage: stage,
@@ -577,6 +624,7 @@ export async function resumeJourneyByIdCaptain(userId, journeyId) {
     .update({
       status: 'active',
       stage_status: 'active',
+      paused_at: null,
       resumed_at: new Date().toISOString(),
     })
     .eq('id', journeyId)

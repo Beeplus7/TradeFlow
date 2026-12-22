@@ -21,6 +21,18 @@ export type ApiJourney = {
   target_return_gbp?: number | null;
   guardian_threshold?: number | null;
   assessment_score?: number | null;
+  plan_score?: number | null;
+  market_score?: number | null;
+  gate_status?: string | null;
+  scan_keep?: boolean | null;
+  score_expires_at?: string | null;
+  approval_expires_at?: string | null;
+  day1_date?: string | null;
+  day2_date?: string | null;
+  day3_date?: string | null;
+  day4_date?: string | null;
+  day5_date?: string | null;
+  legacy_date?: string | null;
   current_stage: string;
   scan_result?: Record<string, unknown>;
   simulation_result?: Record<string, unknown>;
