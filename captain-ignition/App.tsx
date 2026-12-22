@@ -100,6 +100,18 @@ const gbp = (n: number) => `£${Number.isInteger(n) ? n : n.toFixed(2)}`;
 const nowTime = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 
+function selectedJourneyQuery() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get("journey");
+    const stored = window.localStorage.getItem("tradeflow_selected_journey");
+    const id = fromUrl || stored;
+    return id ? `?journey=${encodeURIComponent(id)}` : "";
+  } catch {
+    return "";
+  }
+}
+
 function feasibility(amount: number, target: number) {
   const r = amount > 0 ? target / amount : 1;
   if (r <= 0.25) return { label: "Possible", score: 82, color: "var(--good)", note: "A modest target against this deployment. Still not guaranteed — markets move, and the Guardian can stop the journey early." };
@@ -110,6 +122,15 @@ function feasibility(amount: number, target: number) {
 export default function App() {
   const token = useMemberToken();
   const [journeyId, setJourneyId] = useState<string | null>(null);
+  const [journeys, setJourneys] = useState<Array<ApiJourney & { name?: string; letter?: string }>>([]);
+  const [holdsByJourney, setHoldsByJourney] = useState<Record<string, number>>({});
+  const [heldTotalAll, setHeldTotalAll] = useState(0);
+  const [confirmNew, setConfirmNew] = useState<null | {
+    message: string;
+    savedId: string;
+    savedName: string;
+    nextName: string;
+  }>(null);
   const [syncing, setSyncing] = useState(false);
   const autoIgniteDone = useRef(false);
   const journeyIdRef = useRef<string | null>(null);
@@ -197,14 +218,23 @@ export default function App() {
       const [ctx, wallet] = await Promise.all([
         apiGet<{
           journey: ApiJourney | null;
+          journeys?: Array<ApiJourney & { name?: string; letter?: string }>;
+          holds_by_journey?: Record<string, number>;
+          held_total_tfc?: number;
           profile?: { display_name?: string };
           pause_new_fire?: boolean;
-        }>("/api/captain/context", token),
+        }>(`/api/captain/context${selectedJourneyQuery()}`, token),
         apiGet<WalletPayload>("/api/tfc/wallet", token),
       ]);
       applyWallet(wallet);
       setFirePaused(Boolean(ctx.pause_new_fire));
-      if (ctx.journey) hydrateJourney(ctx.journey);
+      setJourneys(ctx.journeys ?? []);
+      setHoldsByJourney(ctx.holds_by_journey ?? {});
+      setHeldTotalAll(Number(ctx.held_total_tfc ?? wallet.held ?? 0));
+      if (ctx.journey) {
+        hydrateJourney(ctx.journey);
+        try { window.localStorage.setItem("tradeflow_selected_journey", ctx.journey.id); } catch { /* ignore */ }
+      }
       else if (!journeyIdRef.current && stepRef.current === "idle") {
         // Avoid racing an in-flight FIRE/ignite that already advanced the wizard.
         setStep("idle");
@@ -226,18 +256,9 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     if (params.get("ignite") !== "1") return;
     autoIgniteDone.current = true;
-    void (async () => {
-      try {
-        const res = await apiPost<{ journey: ApiJourney }>("/api/captain/ignite", token);
-        hydrateJourney(res.journey);
-        setStep("market");
-        setNotice("");
-        document.getElementById("captain")?.scrollIntoView({ behavior: "smooth", block: "start" });
-      } catch (e) {
-        setNotice(e instanceof Error ? e.message : "ignite_failed");
-      }
-    })();
-  }, [token, hydrateJourney]);
+    if (params.get("create_new") === "1") void startConfirmedNewJourney();
+    else void fire();
+  }, [token]);
 
   const heldTotal = held.simulator + held.journey + held.safety;
   const split = {
@@ -388,32 +409,65 @@ export default function App() {
       setNotice("Sign in on TradeFlow OS — member session was not received. Reload and try FIRE again.");
       return;
     }
-    if (firePaused && (step === "idle" || !journeyId)) {
+    if (firePaused) {
       setNotice("New FIRE is temporarily paused by TradeFlow admin. Existing journeys are unaffected. Try again once the pause is lifted.");
       return;
     }
-    if (step === "idle" || !journeyId) {
-      try {
-        const res = await apiPost<{ journey: ApiJourney }>("/api/captain/ignite", active);
-        hydrateJourney(res.journey);
-        setStep("market");
-        setCurrentStage("ignition");
-        setPaused(false);
-        setNotice("");
-      } catch (e) {
-        setNotice(e instanceof Error ? e.message : "ignite_failed");
+    try {
+      const res = await apiPost<{ journey: ApiJourney }>("/api/captain/ignite", active, {});
+      hydrateJourney(res.journey);
+      setStep("market");
+      setCurrentStage("ignition");
+      setPaused(false);
+      setExplainerRepeat(false);
+      setNotice("");
+      try { window.localStorage.setItem("tradeflow_selected_journey", res.journey.id); } catch { /* ignore */ }
+    } catch (e) {
+      const err = e as { body?: { error?: string; message?: string; saved_journey?: { id: string; name: string; current_stage: string }; next_journey_name?: string } };
+      if (err.body?.error === "confirm_new_journey" && err.body.saved_journey) {
+        setConfirmNew({
+          message: err.body.message || `${err.body.saved_journey.name} is saved. Start ${err.body.next_journey_name || "a new journey"}?`,
+          savedId: err.body.saved_journey.id,
+          savedName: err.body.saved_journey.name,
+          nextName: err.body.next_journey_name || "Journey B",
+        });
         return;
       }
-    } else if (paused && journeyId) {
-      try {
-        const res = await apiPost<{ journey: ApiJourney }>(`/api/captain/journeys/${journeyId}/resume`, active);
-        if (res.journey) hydrateJourney(res.journey);
-        setPaused(false);
-      } catch (e) {
-        setNotice(e instanceof Error ? e.message : "resume_failed");
-      }
+      setNotice(e instanceof Error ? e.message : "ignite_failed");
+      return;
     }
     document.getElementById("captain")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  async function startConfirmedNewJourney() {
+    if (!token) return;
+    try {
+      const res = await apiPost<{ journey: ApiJourney }>("/api/captain/ignite", token, { create_new: true });
+      setConfirmNew(null);
+      hydrateJourney(res.journey);
+      setStep("market");
+      setCurrentStage("ignition");
+      setPaused(false);
+      setExplainerRepeat(false);
+      setNotice("");
+      try { window.localStorage.setItem("tradeflow_selected_journey", res.journey.id); } catch { /* ignore */ }
+      await syncProduction();
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "ignite_failed");
+    }
+  }
+
+  async function resumeSavedFromConfirm() {
+    if (!token || !confirmNew) return;
+    try {
+      const res = await apiPost<{ journey: ApiJourney }>(`/api/captain/journeys/${confirmNew.savedId}/resume`, token);
+      setConfirmNew(null);
+      if (res.journey) hydrateJourney(res.journey);
+      try { window.localStorage.setItem("tradeflow_selected_journey", confirmNew.savedId); } catch { /* ignore */ }
+      setPaused(false);
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "resume_failed");
+    }
   }
 
   async function answerMarket(m: string) {
@@ -628,7 +682,8 @@ export default function App() {
           <div className="ml-auto flex items-center gap-2 rounded-full bg-[var(--navy-3)] px-3.5 py-1.5">
             <Coins size={16} className="text-[var(--gold)]" />
             <span className="font-display text-base font-black">{available} TFC</span>
-            {heldTotal > 0 && <span className="text-xs font-bold text-[var(--muted)]">+ {heldTotal} held</span>}
+            {heldTotalAll > 0 && <span className="text-xs font-bold text-[var(--muted)]">+ {heldTotalAll} held across journeys</span>}
+            {journeyId && holdsByJourney[journeyId] ? <span className="text-xs font-bold text-[var(--muted)]">{holdsByJourney[journeyId]} held on this journey</span> : null}
           </div>
         </div>
       </header>
@@ -647,13 +702,48 @@ export default function App() {
               type="button"
               data-testid="captain-fire-ignition"
               onClick={() => void fire()}
-              aria-label="Fire ignition"
+              aria-label="Start new journey"
               className="fire-pulse group mx-auto mt-7 flex h-44 w-44 flex-col items-center justify-center rounded-full border-4 border-[var(--gold-2)] bg-gradient-to-b from-[#e8c85a] to-[var(--gold)] text-[var(--navy)] transition-transform active:scale-95 sm:h-52 sm:w-52"
             >
               <Flame size={44} strokeWidth={2.4} className="transition-transform group-hover:scale-110" />
               <span className="font-display text-4xl font-black tracking-tight">FIRE</span>
-              <span className="text-[11px] font-extrabold tracking-[0.25em]">IGNITION</span>
+              <span className="text-[11px] font-extrabold tracking-[0.25em]">START NEW JOURNEY</span>
             </button>
+            {journeys.length > 0 ? (
+              <button
+                type="button"
+                data-testid="captain-resume-saved"
+                onClick={() => {
+                  const saved = journeys.find((j) => j.status === "paused") || journeys[0];
+                  if (!saved) return;
+                  void (async () => {
+                    if (!token) return;
+                    const res = await apiPost<{ journey: ApiJourney }>(`/api/captain/journeys/${saved.id}/resume`, token);
+                    if (res.journey) hydrateJourney(res.journey);
+                    try { window.localStorage.setItem("tradeflow_selected_journey", saved.id); } catch { /* ignore */ }
+                  })();
+                }}
+                className="mx-auto mt-4 rounded-full border border-[var(--gold)] px-4 py-2 text-xs font-extrabold text-[var(--gold)]"
+              >
+                Resume {journeys.find((j) => j.status === "paused")?.name || journeys[0]?.name || "saved journey"}
+              </button>
+            ) : null}
+            {confirmNew ? (
+              <div data-testid="captain-fire-confirm" className="mx-auto mt-4 max-w-md rounded-2xl border border-[var(--gold)]/50 bg-[var(--navy)] p-4 text-left">
+                <p className="text-sm font-extrabold text-[var(--ink)]">{confirmNew.message}</p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button type="button" data-testid="captain-start-next-journey" onClick={() => void startConfirmedNewJourney()} className="rounded-full bg-[var(--gold)] px-4 py-2 text-xs font-black text-[var(--navy)]">
+                    Start {confirmNew.nextName}
+                  </button>
+                  <button type="button" data-testid="captain-confirm-resume" onClick={() => void resumeSavedFromConfirm()} className="rounded-full border border-[var(--gold)] px-4 py-2 text-xs font-extrabold text-[var(--gold)]">
+                    Resume {confirmNew.savedName}
+                  </button>
+                  <button type="button" data-testid="captain-confirm-cancel" onClick={() => setConfirmNew(null)} className="rounded-full bg-white/10 px-4 py-2 text-xs font-extrabold">
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {firePaused ? (
               <p className="mx-auto mt-4 max-w-sm rounded-xl border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-xs font-extrabold text-rose-200">
                 New FIRE is paused by TradeFlow admin. Existing journeys keep running.

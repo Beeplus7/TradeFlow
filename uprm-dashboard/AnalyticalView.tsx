@@ -60,6 +60,7 @@ type Journey = {
   id: string; recId?: string; name: string; market: string; amount: number; target: number;
   stage: number; paused: boolean; pl: number; score: number; winLow: number; winHigh: number;
   capUsedPct: number; status: string; history: number[]; split: [number, number, number];
+  heldTfc?: number;
 };
 type FeedEvent = { id: string; recId?: string; journeyId: string; bot: string; text: string; time: string; kind: string };
 type Signal = {
@@ -104,13 +105,23 @@ const SCAN_POOL: Omit<Signal, "id" | "ago">[] = [
 import type { AnalyticalDesk } from './useAnalyticalDesk';
 import type { ApiFeedRow, ApiJourney, ApiSignal } from './deskTypes';
 
+const GUARDIAN_TRIPS = [8, 15, 25] as const;
+
+function moneyFromAmount(amount: number) {
+  const simulator = Math.round(amount * 0.1 * 100) / 100;
+  const journey = Math.round(amount * 0.7 * 100) / 100;
+  const safety = Math.round((amount - simulator - journey) * 100) / 100;
+  const dailyCap = amount > 0 ? Math.round((journey / 5) * 100) / 100 : 0;
+  return { simulator, journey, safety, dailyCap };
+}
+
 function mapJourney(j: ApiJourney): Journey {
-  const dep = j.deployment ?? { simulator: 35, journey: 45, safety: 20 };
+  const amount = Number(j.amount_gbp ?? 0);
   return {
     id: j.id,
     name: j.name ?? "Journey",
     market: j.market ?? "Crypto",
-    amount: Number(j.amount_gbp ?? 0),
+    amount,
     target: Number(j.target_return_gbp ?? 0),
     stage: Number(j.stage_index) || 0,
     paused: Boolean(j.paused),
@@ -121,11 +132,8 @@ function mapJourney(j: ApiJourney): Journey {
     capUsedPct: Number(j.daily_cap_used_pct) || 0,
     status: j.status_line ?? j.status ?? "Captain journey active.",
     history: j.pl_history?.length ? j.pl_history : [0],
-    split: [
-      Number(dep.simulator) || 35,
-      Number(dep.journey) || 45,
-      Number(dep.safety) || 20,
-    ],
+    split: [10, 70, 20],
+    heldTfc: Number(j.held_tfc) || 0,
   };
 }
 
@@ -231,7 +239,7 @@ function OsNavLink({
 }
 
 function FireIgnitionControl({
-  live,
+  live: _live,
   className,
   children,
   onDemoIgnition,
@@ -243,25 +251,13 @@ function FireIgnitionControl({
   onDemoIgnition: () => void;
   testId?: string;
 }) {
-  if (live) {
-    return (
-      <OsNavLink
-        path={TRADE_JOURNEY_IGNITE}
-        className={className}
-        aria-label="FIRE Ignition — start a new journey"
-        title="FIRE Ignition — open Trade Journey wizard"
-        data-testid={testId}
-      >
-        {children}
-      </OsNavLink>
-    );
-  }
   return (
     <button
       type="button"
       data-testid={testId}
       onClick={onDemoIgnition}
-      aria-label="FIRE Ignition — start a new journey"
+      aria-label="Start new journey"
+      title="Start new journey"
       className={className}
     >
       {children}
@@ -296,6 +292,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
   const [launchOpen, setLaunchOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [notice, setNotice] = useState("");
+  const [fireConfirm, setFireConfirm] = useState(false);
   const [savedNote, setSavedNote] = useState("Loading saved records…");
   const [tickCount, setTickCount] = useState(0);
   const settingsRec = useRef<string | null>(null);
@@ -306,7 +303,8 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
     journeys.find((j) => j.id === selectedId) ?? journeys[0] ?? PLACEHOLDER_JOURNEY;
   const selEvents = useMemo(() => events.filter((e) => e.journeyId === sel?.id), [events, sel?.id]);
   const tfc = live && desk ? desk.tfcAvailable : 1240 + journeys.reduce((s, j) => s + j.pl, 0) * 4;
-  const dailyCap = Math.round(sel.amount * 0.14 * 100) / 100;
+  const journeyMoney = moneyFromAmount(sel.amount);
+  const dailyCap = journeyMoney.dailyCap;
   const capUsed = dailyCap * (sel.capUsedPct / 100);
   const activeBots = killed ? 1 : sel.paused ? 2 : 6;
   const watching = signals.find((s) => s.watched) ?? signals[0];
@@ -462,6 +460,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
 
   const switchTrade = (id: string) => {
     setSelectedId(id);
+    try { window.localStorage.setItem("tradeflow_selected_journey", id); } catch { /* ignore */ }
     if (live && desk) desk.selectJourney(id);
     void persistSettings(id, killed);
     const j = journeys.find((x) => x.id === id);
@@ -473,11 +472,12 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
   };
 
   const newIgnition = () => {
-    if (live && desk) {
-      void desk.ignite().then(() => {
-        requestOsNavigate(TRADE_JOURNEY_IGNITE);
-        flash('Captain ignition fired — opening Trade Journey wizard…');
-      }).catch((e) => flash(e instanceof Error ? e.message : 'ignite_failed'));
+    if (journeys.length) {
+      setFireConfirm(true);
+      return;
+    }
+    if (live) {
+      requestOsNavigate(TRADE_JOURNEY_IGNITE);
       return;
     }
     const letter = String.fromCharCode(65 + journeys.length);
@@ -698,6 +698,9 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                 title="Open Captain TFC wallet / buy packs"
               >
                 <span>TFC balance <b className="text-[var(--gold2)]">{tfc.toFixed(0)} TFC</b></span>
+                <span className="text-[10px] font-extrabold tracking-wider text-[var(--muted)]">
+                  {Number(sel.heldTfc || 0)} held on {sel.name} · {journeys.reduce((s, j) => s + Number(j.heldTfc || 0), 0)} held across journeys
+                </span>
                 <span className="text-[10px] font-extrabold tracking-wider text-[var(--muted)]">Buy pack →</span>
               </OsNavLink>
               <span className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[var(--line)] bg-white/5 px-3 py-2 text-xs font-bold">
@@ -719,7 +722,42 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                   <span className="text-[10px] font-extrabold tracking-[.3em]">IGNITION</span>
                 </span>
               </FireIgnitionControl>
-              <span className="max-w-[130px] text-center text-[11px] font-extrabold uppercase tracking-wider text-[var(--gold2)]">Press to start a new journey</span>
+              <span className="max-w-[130px] text-center text-[11px] font-extrabold uppercase tracking-wider text-[var(--gold2)]">Start new journey</span>
+              {journeys.length ? (
+                <button
+                  type="button"
+                  data-testid="uprm-resume-saved"
+                  className={btnGhost}
+                  onClick={() => {
+                    const saved = journeys.find((j) => j.paused) || sel;
+                    if (live && desk) void desk.resumeJourney(saved.id);
+                    requestOsNavigate(`/app/trade-journey?journey=${encodeURIComponent(saved.id)}`);
+                  }}
+                >
+                  Resume {(journeys.find((j) => j.paused) || sel).name}
+                </button>
+              ) : null}
+              {fireConfirm ? (
+                <div data-testid="uprm-fire-confirm" className="mt-3 w-[min(92vw,360px)] rounded-2xl border border-[var(--gold)] bg-[var(--navy)] p-3 text-left">
+                  <p className="text-sm font-extrabold">
+                    {(journeys.find((j) => j.paused) || sel).name} is saved at {STAGES[(journeys.find((j) => j.paused) || sel).stage]}. Start Journey {String.fromCharCode(65 + journeys.length)} as a new journey? {(journeys.find((j) => j.paused) || sel).name} will stay saved and switchable.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <button type="button" data-testid="uprm-start-next" className={btnGold} onClick={() => { setFireConfirm(false); requestOsNavigate(`${TRADE_JOURNEY_IGNITE}&create_new=1`); }}>
+                      Start Journey {String.fromCharCode(65 + journeys.length)}
+                    </button>
+                    <button type="button" data-testid="uprm-confirm-resume" className={btnGhost} onClick={() => {
+                      const saved = journeys.find((j) => j.paused) || sel;
+                      setFireConfirm(false);
+                      if (live && desk) void desk.resumeJourney(saved.id);
+                      requestOsNavigate(`/app/trade-journey?journey=${encodeURIComponent(saved.id)}`);
+                    }}>
+                      Resume {(journeys.find((j) => j.paused) || sel).name}
+                    </button>
+                    <button type="button" data-testid="uprm-fire-cancel" className={btnGhost} onClick={() => setFireConfirm(false)}>Cancel</button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </div>
         </header>
@@ -753,7 +791,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                       <b className="font-cond text-xl leading-none">{j.name}</b>
                       <span className="ml-auto rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-wide text-[var(--muted)]">{j.market}</span>
                     </span>
-                    <span className="mt-2.5 block text-sm font-semibold text-[var(--muted)]">{gbp(j.amount)} · target {signed(j.target)}</span>
+                    <span className="mt-2.5 block text-sm font-semibold text-[var(--muted)]">{gbp(j.amount)} · target {signed(j.target)} · {Number(j.heldTfc || 0)} TFC held</span>
                     <span className="mt-1 flex items-center justify-between gap-2 text-sm">
                       <span className={on ? "font-extrabold text-[var(--gold2)]" : "font-bold"}>{STAGES[j.stage]}{j.paused ? " · paused" : ""}</span>
                       <b className={j.pl >= 0 ? "text-[var(--green)]" : "text-[var(--red)]"}>{signed(j.pl)}</b>
@@ -899,7 +937,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                 </div>
                 <div className="flex justify-between gap-2"><dt>Feasibility</dt><dd>{sel.score >= 74 ? "Strong" : sel.score >= 68 ? "Workable" : "Weak — hold at gate"}</dd></div>
                 <div>
-                  <div className="flex flex-wrap justify-between gap-2"><dt>Deployment split</dt><dd className="text-[var(--muted)]">Sim {sel.split[0]}% · Journey {sel.split[1]}% · Safety {sel.split[2]}%</dd></div>
+                  <div className="flex flex-wrap justify-between gap-2"><dt>Deployment split</dt><dd className="text-[var(--muted)]">Sim {gbp(journeyMoney.simulator)} · Journey {gbp(journeyMoney.journey)} · Safety {gbp(journeyMoney.safety)}</dd></div>
                   <div className="mt-1 flex h-2.5 overflow-hidden rounded-full">
                     <span className="bg-[#5B8DEF]" style={{ width: `${sel.split[0]}%` }} />
                     <span className="bg-[var(--gold)]" style={{ width: `${sel.split[1]}%` }} />
@@ -908,7 +946,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <dt>Guardian thresholds</dt>
-                  <dd className="flex gap-1.5">{[8, 15, 25].map((t) => (
+                  <dd className="flex gap-1.5">{GUARDIAN_TRIPS.map((t) => (
                     <span key={t} className="rounded-full border border-[var(--gold)]/50 px-2 py-0.5 text-xs font-extrabold text-[var(--gold2)]">{t}%</span>))}
                   </dd>
                 </div>
@@ -1027,7 +1065,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                       <b className="font-cond text-xl leading-none">{p.sym}</b>
                       <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-extrabold uppercase text-[var(--muted)]">{sel.paused || killed ? "Held" : "Open on paper"}</span>
                     </p>
-                    <p className="mt-1.5 text-xs font-bold text-[var(--muted)]">{p.note} · size {gbp(sel.amount * sel.split[1] / 100 * p.share * 2)}</p>
+                    <p className="mt-1.5 text-xs font-bold text-[var(--muted)]">{p.note} · size {gbp(journeyMoney.journey * p.share)}</p>
                     <p className={`font-cond mt-2 text-2xl font-extrabold leading-none ${legPl >= 0 ? "text-[var(--green)]" : "text-[var(--red)]"}`}>{signed(legPl)}</p>
                   </div>
                 );
@@ -1035,7 +1073,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
             </div>
             <p className="mt-3 text-sm font-semibold text-[var(--muted)]">
               Portfolio note: {sel.name} is at {STAGES[sel.stage]} with {gbp(capUsed)} of the {gbp(dailyCap)} daily cap used.
-              Safety reserve {gbp(sel.amount * sel.split[2] / 100)} stays in TFC holds. Everything here is simulated paper trading.
+              Safety reserve {gbp(journeyMoney.safety)} stays in this journey's TFC holds. Wallet held total is separate. Everything here is simulated paper trading.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button onClick={advanceStage} disabled={sel.paused || killed} className={`${btnGold} disabled:opacity-40`}>Advance Stage</button>

@@ -45,6 +45,7 @@ export type ApiJourney = {
   assessment_score: number;
   guardian_threshold: number;
   deployment: { simulator: number; journey: number; safety: number };
+  held_tfc?: number;
   win_low: number;
   win_high: number;
 };

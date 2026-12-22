@@ -49,7 +49,7 @@ export default function TradeJourneyScreen() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: colors.navy, paddingBottom: 128 },
+  root: { flex: 1, backgroundColor: colors.navy, paddingBottom: 88 },
   toolbar: {
     flexDirection: 'row',
     alignItems: 'center',

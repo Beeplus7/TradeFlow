@@ -10,9 +10,16 @@ const IFRAME_SRC = '/artifacts/tradeflow-captain-ignition/index.html';
 
 function captainIframeSrc(): string {
   if (typeof window === 'undefined') return IFRAME_SRC;
-  const ignite = new URLSearchParams(window.location.search).get('ignite');
-  if (!ignite) return IFRAME_SRC;
-  return `${IFRAME_SRC}?ignite=${encodeURIComponent(ignite)}`;
+  const params = new URLSearchParams(window.location.search);
+  const ignite = params.get('ignite');
+  const createNew = params.get('create_new');
+  const journey = params.get('journey') || window.localStorage.getItem('tradeflow_selected_journey');
+  const q = new URLSearchParams();
+  if (ignite) q.set('ignite', ignite);
+  if (createNew) q.set('create_new', createNew);
+  if (journey) q.set('journey', journey);
+  const qs = q.toString();
+  return qs ? `${IFRAME_SRC}?${qs}` : IFRAME_SRC;
 }
 
 /** Captain Ignition + TFC wallet artifact with member token bridge. */

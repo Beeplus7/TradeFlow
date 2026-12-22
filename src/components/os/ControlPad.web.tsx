@@ -100,7 +100,12 @@ export function ControlPad() {
   const load = useCallback(async () => {
     if (!readMemberToken()) return;
     try {
-      const desk = await authed('/api/uprm/desk');
+      const params = new URLSearchParams(window.location.search);
+      const selected =
+        params.get('journey') || window.localStorage.getItem('tradeflow_selected_journey');
+      const desk = await authed(
+        selected ? `/api/uprm/desk?journey=${encodeURIComponent(selected)}` : '/api/uprm/desk',
+      );
       const selected = desk?.analytical?.selected_journey ?? desk?.analytical?.journeys?.[0];
       if (selected) {
         setJourney({
@@ -132,9 +137,9 @@ export function ControlPad() {
     const style = document.createElement('style');
     style.id = 'tradeflow-control-pad-space';
     style.textContent = [
-      'html,body,#root{height:100%}',
-      '#root{box-sizing:border-box;padding-bottom:120px}',
-      '[data-pad-dock="1"]{overflow-x:auto !important;overflow-y:hidden !important;scrollbar-width:none !important;-ms-overflow-style:none;background:rgba(8,20,42,0.98) !important}',
+      'html,body,#root{height:100%;background:#08142a}',
+      '#root{box-sizing:border-box;padding-bottom:88px}',
+      '[data-pad-dock="1"]{overflow-x:auto !important;overflow-y:hidden !important;scrollbar-width:none !important;-ms-overflow-style:none;background:#08142a !important}',
       '[data-pad-dock="1"]::-webkit-scrollbar{display:none;width:0;height:0}',
       '[data-pad-rail="1"]{overflow:visible !important;background:transparent !important;scrollbar-width:none}',
     ].join('');
@@ -236,7 +241,7 @@ export function ControlPad() {
           <Pressable testID="control-tfc" style={styles.tfc} onPress={() => go('/app/trade-journey')} accessibilityLabel="TFC balance">
             <Text style={styles.tfcText}>{Math.round(tfc)} TFC</Text>
           </Pressable>
-          <Pressable testID="control-fire" style={styles.fire} onPress={() => go('/app/trade-journey?ignite=1')} accessibilityLabel="FIRE ignition">
+          <Pressable testID="control-fire" style={styles.fire} onPress={() => go('/app/trade-journey?ignite=1')} accessibilityLabel="Start new journey">
             <Text style={styles.fireMark}>FIRE</Text>
           </Pressable>
           <Pressable
@@ -321,9 +326,9 @@ function PadLink({
 const styles = StyleSheet.create({
   dock: {
     position: 'fixed' as unknown as 'absolute',
-    left: 8,
-    right: 8,
-    bottom: 8,
+    left: 0,
+    right: 0,
+    bottom: 0,
     zIndex: 80,
     height: 72,
     flexDirection: 'row',
@@ -331,7 +336,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
     paddingHorizontal: 12,
-    borderRadius: 18,
+    borderRadius: 0,
     borderWidth: 1,
     borderColor: 'rgba(212,175,55,0.55)',
     backgroundColor: 'rgba(8,20,42,0.98)',

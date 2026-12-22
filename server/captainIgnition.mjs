@@ -1,5 +1,6 @@
 import { getServiceSupabase } from './supabaseAdmin.mjs';
 import { captainSchemaReady } from './captainSchema.mjs';
+import { journeyNameForIndex, letterForIndex, stageLabel } from './journeyLetters.mjs';
 
 const STAGES = [
   'ignition',
@@ -64,28 +65,35 @@ async function schemaOrBlocked(sb) {
   return { ok: true };
 }
 
-export async function loadCaptainContext(userId) {
+export async function loadCaptainContext(userId, selectedJourneyId = null) {
   const sb = getServiceSupabase();
   const gate = await schemaOrBlocked(sb);
   if (!gate.ok) return gate;
 
   const [
     profileRes,
-    journeyRes,
+    journeysRes,
     historyRes,
     timelineRes,
     daysRes,
     walletRes,
+    holdsRes,
   ] = await Promise.all([
     sb.from('profiles').select('display_name').eq('id', userId).maybeSingle(),
-    sb.from('v_captain_journey_current').select('*').eq('user_id', userId).maybeSingle(),
     sb
       .from('captain_journeys')
-      .select('market, amount_gbp, target_return_gbp, current_stage, status, created_at')
+      .select('*')
+      .eq('user_id', userId)
+      .neq('status', 'abandoned')
+      .order('created_at', { ascending: true })
+      .limit(20),
+    sb
+      .from('captain_journeys')
+      .select('id, market, amount_gbp, target_return_gbp, current_stage, status, created_at')
       .eq('user_id', userId)
       .neq('status', 'abandoned')
       .order('created_at', { ascending: false })
-      .limit(3),
+      .limit(20),
     sb
       .from('uprm_timeline')
       .select('event_type, message, created_at')
@@ -94,7 +102,26 @@ export async function loadCaptainContext(userId) {
       .limit(12),
     sb.from('journey_days').select('day, status, task').eq('user_id', userId),
     sb.from('v_tfc_wallet').select('*').eq('user_id', userId).maybeSingle(),
+    sb.from('tfc_holds').select('journey_id, hold_type, amount_tfc, status').eq('user_id', userId).eq('status', 'active'),
   ]);
+
+  const journeys = (journeysRes.data ?? []).map((row, i) => ({
+    ...row,
+    letter: letterForIndex(i),
+    name: journeyNameForIndex(i),
+  }));
+  const selected =
+    (selectedJourneyId ? journeys.find((j) => j.id === selectedJourneyId) : null) ||
+    journeys.find((j) => j.status === 'active') ||
+    journeys.find((j) => j.status === 'paused') ||
+    journeys[journeys.length - 1] ||
+    null;
+  const holds = holdsRes.data ?? [];
+  const heldByJourney = {};
+  for (const hold of holds) {
+    const id = String(hold.journey_id);
+    heldByJourney[id] = Math.round(((heldByJourney[id] || 0) + Number(hold.amount_tfc || 0)) * 100) / 100;
+  }
 
   let pauseNewFire = false;
   try {
@@ -108,7 +135,11 @@ export async function loadCaptainContext(userId) {
   return {
     ok: true,
     profile: profileRes.data,
-    journey: journeyRes.data,
+    journey: selected,
+    journeys,
+    selected_journey_id: selected?.id || null,
+    holds_by_journey: heldByJourney,
+    held_total_tfc: Object.values(heldByJourney).reduce((s, n) => s + Number(n || 0), 0),
     prior_journeys: historyRes.data ?? [],
     timeline: timelineRes.data ?? [],
     journey_days: daysRes.data ?? [],
@@ -120,7 +151,7 @@ export async function loadCaptainContext(userId) {
   };
 }
 
-export async function igniteCaptain(userId) {
+export async function igniteCaptain(userId, body = {}) {
   const sb = getServiceSupabase();
   const gate = await schemaOrBlocked(sb);
   if (!gate.ok) return gate;
@@ -141,10 +172,69 @@ export async function igniteCaptain(userId) {
     /* if settings table missing, do not block FIRE */
   }
 
-  const { data, error } = await sb.rpc('start_captain_journey', { p_user_id: userId });
+  const { data: existing } = await sb
+    .from('captain_journeys')
+    .select('id, status, current_stage, amount_gbp, target_return_gbp, assessment_score, created_at')
+    .eq('user_id', userId)
+    .neq('status', 'abandoned')
+    .order('created_at', { ascending: true });
+  const live = existing ?? [];
+  if (live.length && !body.create_new) {
+    const saved = live.find((j) => j.status === 'paused' || j.status === 'active') || live[live.length - 1];
+    const savedIndex = live.findIndex((j) => j.id === saved.id);
+    const nextIndex = live.length;
+    return {
+      ok: false,
+      error: 'confirm_new_journey',
+      status: 409,
+      needs_confirm: true,
+      saved_journey: {
+        id: saved.id,
+        name: journeyNameForIndex(savedIndex >= 0 ? savedIndex : 0),
+        letter: letterForIndex(savedIndex >= 0 ? savedIndex : 0),
+        current_stage: saved.current_stage,
+        status: saved.status,
+        amount_gbp: saved.amount_gbp,
+        target_return_gbp: saved.target_return_gbp,
+        assessment_score: saved.assessment_score,
+      },
+      next_journey_name: journeyNameForIndex(nextIndex),
+      message: `${journeyNameForIndex(savedIndex >= 0 ? savedIndex : 0)} is saved at ${stageLabel(saved.current_stage)}. Start ${journeyNameForIndex(nextIndex)} as a new journey? ${journeyNameForIndex(savedIndex >= 0 ? savedIndex : 0)} will stay saved and switchable.`,
+    };
+  }
+
+  await sb
+    .from('captain_journeys')
+    .update({
+      status: 'paused',
+      stage_status: 'paused',
+      paused_at: new Date().toISOString(),
+    })
+    .eq('user_id', userId)
+    .eq('status', 'active');
+
+  const { data, error } = await sb
+    .from('captain_journeys')
+    .insert({
+      user_id: userId,
+      current_stage: 'ignition',
+      stage_status: 'active',
+      status: 'active',
+    })
+    .select('*')
+    .single();
   if (error) return { ok: false, error: error.message };
 
-  const ctx = await loadCaptainContext(userId);
+  await sb.from('captain_journey_events').insert({
+    journey_id: data.id,
+    user_id: userId,
+    stage: 'ignition',
+    event_type: 'ignite',
+    message: 'Captain ignition fired',
+    payload: {},
+  });
+
+  const ctx = await loadCaptainContext(userId, data.id);
   const name =
     ctx.profile?.display_name?.trim()?.split(/\s+/)[0] || 'Trader';
   const prior = ctx.prior_journeys?.[0];
@@ -199,6 +289,7 @@ export async function advanceCaptain(userId, body) {
 
   const action = body.action;
   const journeyId = body.journey_id;
+  if (!journeyId) return { ok: false, error: 'journey_id_required' };
 
   if (action === 'market') {
     const market = String(body.market || 'crypto').toLowerCase();
@@ -206,6 +297,7 @@ export async function advanceCaptain(userId, body) {
     const { data, error } = await sb.rpc('advance_captain_stage', {
       p_user_id: userId,
       p_stage: 'market_scan',
+      p_journey_id: journeyId,
       p_patch: {
         market,
         scan_result: scan,
@@ -233,6 +325,7 @@ export async function advanceCaptain(userId, body) {
     const { data, error } = await sb.rpc('advance_captain_stage', {
       p_user_id: userId,
       p_stage: 'assessment',
+      p_journey_id: journeyId,
       p_patch: patch,
     });
     if (error) return { ok: false, error: error.message };
@@ -249,6 +342,7 @@ export async function advanceCaptain(userId, body) {
     const { data, error } = await sb.rpc('advance_captain_stage', {
       p_user_id: userId,
       p_stage: 'simulation',
+      p_journey_id: journeyId,
       p_patch: { simulation_result: sim },
     });
     if (error) return { ok: false, error: error.message };
@@ -286,18 +380,19 @@ export async function advanceCaptain(userId, body) {
         await sb.rpc('advance_captain_stage', {
           p_user_id: userId,
           p_stage: 'tfc_holds',
+          p_journey_id: journeyId,
           p_patch: { answers: { amount }, quote },
         });
         await sb
           .from('captain_journeys')
           .update({ status: 'paused', stage_status: 'awaiting_tfc', paused_at: new Date().toISOString() })
-          .eq('user_id', userId)
-          .in('status', ['active', 'paused']);
+          .eq('id', journeyId)
+          .eq('user_id', userId);
         const { data: j } = await sb
           .from('captain_journeys')
           .select('*')
+          .eq('id', journeyId)
           .eq('user_id', userId)
-          .in('status', ['active', 'paused'])
           .maybeSingle();
         return {
           ok: false,
@@ -312,8 +407,8 @@ export async function advanceCaptain(userId, body) {
     const { data: journey } = await sb
       .from('captain_journeys')
       .select('*')
+      .eq('id', journeyId)
       .eq('user_id', userId)
-      .in('status', ['active', 'paused'])
       .maybeSingle();
     try {
       const { createNotification } = await import('./notifications.mjs');
@@ -337,6 +432,7 @@ export async function advanceCaptain(userId, body) {
     const { data, error } = await sb.rpc('advance_captain_stage', {
       p_user_id: userId,
       p_stage: stage,
+      p_journey_id: journeyId,
       p_patch: body.patch ?? {},
     });
     if (error) return { ok: false, error: error.message };
@@ -358,7 +454,7 @@ export async function listCaptainJourneys(userId) {
     .eq('user_id', userId)
     .neq('status', 'abandoned')
     .order('created_at', { ascending: true })
-    .limit(4);
+    .limit(20);
   if (error) return { ok: false, error: error.message };
   return { ok: true, journeys: data ?? [] };
 }
@@ -466,6 +562,16 @@ export async function resumeJourneyByIdCaptain(userId, journeyId) {
     .eq('user_id', userId)
     .maybeSingle();
   if (!j) return { ok: false, error: 'journey_forbidden', status: 403 };
+  await sb
+    .from('captain_journeys')
+    .update({
+      status: 'paused',
+      stage_status: 'paused',
+      paused_at: new Date().toISOString(),
+    })
+    .eq('user_id', userId)
+    .eq('status', 'active')
+    .neq('id', journeyId);
   const { data, error } = await sb
     .from('captain_journeys')
     .update({
@@ -509,7 +615,9 @@ export async function recordCaptainBotFire(userId, botSlug, source) {
     .from('captain_journeys')
     .select('id, current_stage')
     .eq('user_id', userId)
-    .in('status', ['active', 'paused'])
+    .eq('status', 'active')
+    .order('created_at', { ascending: false })
+    .limit(1)
     .maybeSingle();
   if (!journey?.id) return;
   await sb.from('captain_journey_events').insert({

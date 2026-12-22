@@ -94,6 +94,11 @@ export function useAnalyticalDesk(token: string | null) {
       const url = new URL(window.location.href);
       url.searchParams.set('journey', id);
       window.history.replaceState({}, '', url.toString());
+      try { window.localStorage.setItem('tradeflow_selected_journey', id); } catch { /* ignore */ }
+      try {
+        window.parent.postMessage({ type: 'tradeflow_pad_refresh' }, window.location.origin);
+        window.dispatchEvent(new CustomEvent('tradeflow-pad-refresh'));
+      } catch { /* ignore */ }
       void load();
     },
     [load],

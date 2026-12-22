@@ -2,6 +2,7 @@ import { getServiceSupabase } from './supabaseAdmin.mjs';
 import { captainSchemaReady } from './captainSchema.mjs';
 import { loadProductionGates } from './productionGates.mjs';
 import { igniteCaptain } from './captainIgnition.mjs';
+import { journeyMoney, journeyNameForIndex, letterForIndex } from './journeyLetters.mjs';
 
 const STAGES_UI = [
   'Ignition',
@@ -36,10 +37,6 @@ function stageToIndex(stage) {
   return i >= 0 ? i : 0;
 }
 
-function letterForIndex(i) {
-  return String.fromCharCode(65 + Math.min(i, 25));
-}
-
 function marketLabel(m) {
   const s = String(m || 'crypto');
   if (s === 'forex') return 'Forex';
@@ -56,12 +53,8 @@ function buildAnalyticalSummary(j) {
   const score = Number(j.assessment_score ?? 0);
   const feas = j.feasibility || 'Tight';
   const guardian = Number(j.guardian_threshold ?? 15);
-  const dailyCap =
-    dep.daily_release != null
-      ? Number(dep.daily_release)
-      : amount > 0
-        ? Math.round((amount * 0.7) / 5)
-        : 0;
+  const money = journeyMoney(amount);
+  const dailyCap = money.dailyCap;
   const pl = Number(sim.paper_pl_gbp ?? sim.pl_gbp ?? 0);
   return {
     amount_gbp: amount,
@@ -75,9 +68,9 @@ function buildAnalyticalSummary(j) {
     feasibility: feas,
     guardian_threshold: guardian,
     deployment: {
-      simulator: Number(dep.simulator ?? amount * 0.1),
-      journey: Number(dep.journey ?? amount * 0.7),
-      safety: Number(dep.safety ?? amount * 0.2),
+      simulator: money.simulator,
+      journey: money.journey,
+      safety: money.safety,
     },
     win_low: Number(sim.win_low ?? 52),
     win_high: Number(sim.win_high ?? 66),
@@ -85,13 +78,14 @@ function buildAnalyticalSummary(j) {
   };
 }
 
-function mapJourneyRow(j, ordinal) {
+function mapJourneyRow(j, ordinal, heldTfc = 0) {
   const idx = stageToIndex(j.current_stage);
   const summary = buildAnalyticalSummary(j);
   return {
     id: j.id,
     letter: letterForIndex(ordinal),
-    name: `Journey ${letterForIndex(ordinal)}`,
+    name: journeyNameForIndex(ordinal),
+    held_tfc: Number(heldTfc) || 0,
     market: marketLabel(j.market),
     status: j.status,
     paused: j.status === 'paused',
@@ -268,15 +262,27 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
   let journeyFeed = [];
 
   if (schemaReady) {
-    const { data: rows } = await sb
-      .from('captain_journeys')
-      .select('*')
-      .eq('user_id', userId)
-      .neq('status', 'abandoned')
-      .order('created_at', { ascending: true })
-      .limit(4);
+    const [{ data: rows }, { data: holdRows }] = await Promise.all([
+      sb
+        .from('captain_journeys')
+        .select('*')
+        .eq('user_id', userId)
+        .neq('status', 'abandoned')
+        .order('created_at', { ascending: true })
+        .limit(20),
+      sb
+        .from('tfc_holds')
+        .select('journey_id, amount_tfc, status')
+        .eq('user_id', userId)
+        .eq('status', 'active'),
+    ]);
+    const heldByJourney = {};
+    for (const hold of holdRows ?? []) {
+      const id = String(hold.journey_id);
+      heldByJourney[id] = Math.round(((heldByJourney[id] || 0) + Number(hold.amount_tfc || 0)) * 100) / 100;
+    }
 
-    journeys = (rows ?? []).map((j, i) => mapJourneyRow(j, i));
+    journeys = (rows ?? []).map((j, i) => mapJourneyRow(j, i, heldByJourney[j.id] || 0));
     const pick =
       (selectedJourneyId
         ? (rows ?? []).find((j) => j.id === selectedJourneyId)
@@ -285,7 +291,7 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
       (rows ?? [])[(rows ?? []).length - 1];
     if (pick) {
       const ord = (rows ?? []).indexOf(pick);
-      selected = mapJourneyRow(pick, ord >= 0 ? ord : 0);
+      selected = mapJourneyRow(pick, ord >= 0 ? ord : 0, heldByJourney[pick.id] || 0);
       journeyFeed = await loadJourneyFeed(sb, userId, pick.id);
     }
   } else {
@@ -316,6 +322,8 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
       stages_ui: STAGES_UI,
       elite,
       paper_mode: true,
+      held_by_journey: Object.fromEntries(journeys.map((j) => [j.id, j.held_tfc || 0])),
+      held_total_tfc: journeys.reduce((s, j) => s + Number(j.held_tfc || 0), 0),
     },
     sync: {
       poll_seconds: 5,
@@ -392,6 +400,17 @@ export async function resumeJourneyById(userId, journeyId) {
     .eq('user_id', userId)
     .maybeSingle();
   if (!j) return { ok: false, error: 'journey_forbidden' };
+  await sb
+    .from('captain_journeys')
+    .update({
+      status: 'paused',
+      stage_status: 'paused',
+      paused_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq('user_id', userId)
+    .eq('status', 'active')
+    .neq('id', journeyId);
   const { error } = await sb
     .from('captain_journeys')
     .update({
@@ -431,7 +450,7 @@ export async function listAnalyticalJourneys(userId) {
     .eq('user_id', userId)
     .neq('status', 'abandoned')
     .order('created_at', { ascending: true })
-    .limit(4);
+    .limit(20);
   return { ok: true, journeys: (rows ?? []).map((j, i) => mapJourneyRow(j, i)) };
 }
 

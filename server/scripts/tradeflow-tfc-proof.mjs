@@ -118,8 +118,8 @@ console.log(`PASS tfc_nonzero: ${afterRel.available > 0 ? 'PASS' : 'FAIL'}`);
 const poor = `poor-${stamp}@tradflow.test`;
 const { data: pu } = await sb.auth.admin.createUser({ email: poor, password, email_confirm: true });
 const poorId = pu.user.id;
-await igniteCaptain(poorId);
-const poorHold = await placeTfcHolds(poorId, (await igniteCaptain(poorId)).journey?.id, 50);
+const poorIgnite = await igniteCaptain(poorId);
+const poorHold = await placeTfcHolds(poorId, poorIgnite.journey?.id, 50);
 console.log(
   `PASS insufficient_tfc_pause: ${poorHold.error === 'insufficient_tfc' ? 'PASS' : 'FAIL'}`,
 );

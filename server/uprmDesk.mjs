@@ -156,7 +156,14 @@ export async function loadUpRmDesk(userId, opts = {}) {
   let tfc = null;
   if (await captainSchemaReady(sb)) {
     const [capRes, walletRes] = await Promise.all([
-      sb.from('v_captain_journey_current').select('*').eq('user_id', userId).maybeSingle(),
+      sb
+        .from('captain_journeys')
+        .select('*')
+        .eq('user_id', userId)
+        .neq('status', 'abandoned')
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
       sb.from('v_tfc_wallet').select('*').eq('user_id', userId).maybeSingle(),
     ]);
     captain = capRes.data;

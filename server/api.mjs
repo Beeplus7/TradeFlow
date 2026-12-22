@@ -549,7 +549,8 @@ async function handleApiRequest(req, res) {
     if (!userId) {
       return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
     }
-    const ctx = await loadCaptainContext(userId);
+    const journeyQ = new URL(req.url || '/', `http://${HOST}:${PORT}`).searchParams.get('journey');
+    const ctx = await loadCaptainContext(userId, journeyQ || null);
     return json(req, res, ctx.ok ? 200 : 503, ctx);
   }
 
@@ -577,8 +578,12 @@ async function handleApiRequest(req, res) {
       logInfo('captain_ignite', { has_session: true, result: 'supabase_user_not_linked', journey_id: null });
       return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
     }
-    const result = await igniteCaptain(userId);
-    const igniteCode = result.ok ? 200 : result.error === 'fire_paused' ? 409 : 503;
+    const result = await igniteCaptain(userId, igniteBody.body || {});
+    const igniteCode = result.ok
+      ? 200
+      : result.error === 'fire_paused' || result.error === 'confirm_new_journey'
+        ? 409
+        : 503;
     logInfo('captain_ignite', {
       has_session: true,
       result: result.ok ? 'ok' : result.error || 'failed',
