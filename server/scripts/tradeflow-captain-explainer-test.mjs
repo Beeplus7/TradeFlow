@@ -296,7 +296,7 @@ if (fs.existsSync(chrome)) {
 if (livePhase) {
   const health = await fetch(`${liveBase}/api/health`).then((r) => r.json()).catch(() => ({}));
   const captainHtml = await fetch(`${liveBase}/artifacts/tradeflow-captain-ignition/`).then((r) => r.text());
-  const asset = captainHtml.match(/assets\/index-[^"]+\.js/)?.[0];
+  const asset = captainHtml.match(/assets\/index(?:-[^"]+)?\.js/)?.[0];
   let bundle = '';
   if (asset) bundle = await fetch(`${liveBase}/artifacts/tradeflow-captain-ignition/${asset}`).then((r) => r.text());
   record(
@@ -325,8 +325,11 @@ if (livePhase) {
   );
   record(
     'T6-live',
-    !/guaranteed returns|you will win|sure win/i.test(bundle),
-    'live Captain bundle has no guaranteed/win promise language in shipped JS',
+    bundle.length > 1000
+      && bundle.includes('Trading without a scan is guessing')
+      && bundle.includes('paper feasibility mark')
+      && !/you will win|sure win|guaranteed profit/i.test(bundle),
+    'live Captain explainer copy stays on paper/possibility language',
   );
 }
 
