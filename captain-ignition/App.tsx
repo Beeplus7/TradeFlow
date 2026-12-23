@@ -199,11 +199,6 @@ export default function App() {
     setAvailable(Number(w.available ?? 0));
     const nextHeld = Number(w.held ?? 0);
     setWalletHeld(nextHeld);
-    setHeld({
-      simulator: Math.round(nextHeld * 0.1 * 100) / 100,
-      journey: Math.round(nextHeld * 0.7 * 100) / 100,
-      safety: Math.round(nextHeld * 0.2 * 100) / 100,
-    });
     setLedger(mapLedger(w.ledger));
   }, []);
 
@@ -258,6 +253,8 @@ export default function App() {
           }>;
           holds_by_journey?: Record<string, number>;
           held_total_tfc?: number;
+          holds_breakdown?: { simulator?: number; journey?: number; safety?: number; total?: number };
+          journey_holds_breakdown?: { simulator?: number; journey?: number; safety?: number; total?: number };
           profile?: { display_name?: string };
           pause_new_fire?: boolean;
         }>(`/api/captain/context${selectedJourneyQuery()}`, token),
@@ -269,6 +266,12 @@ export default function App() {
       setAbandonedJourneys(ctx.abandoned_journeys ?? []);
       setHoldsByJourney(ctx.holds_by_journey ?? {});
       setHeldTotalAll(Number(ctx.held_total_tfc ?? wallet.held ?? 0));
+      const breakdown = ctx.journey_holds_breakdown ?? ctx.holds_breakdown;
+      setHeld({
+        simulator: Number(breakdown?.simulator ?? 0),
+        journey: Number(breakdown?.journey ?? 0),
+        safety: Number(breakdown?.safety ?? 0),
+      });
       if (ctx.journey) {
         hydrateJourney(ctx.journey);
         try { window.localStorage.setItem("tradeflow_selected_journey", ctx.journey.id); } catch { /* ignore */ }
@@ -300,6 +303,7 @@ export default function App() {
 
   const heldTotal = walletHeld;
   const walletTotal = available + walletHeld;
+  const holdCopy = `${held.simulator} simulator / ${held.journey} journey / ${held.safety} safety`;
   const split = {
     simulator: Math.round(answers.amount * 0.1),
     journey: Math.round(answers.amount * 0.7),
@@ -833,7 +837,7 @@ export default function App() {
           <div className="ml-auto flex items-center gap-2 rounded-full bg-[var(--navy-3)] px-3.5 py-1.5">
             <Coins size={16} className="text-[var(--gold)]" />
             <span className="font-display text-base font-black" data-testid="captain-wallet-available">{available} TFC</span>
-            <span className="text-xs font-bold text-[var(--muted)]" data-testid="captain-wallet-held">{heldTotal} held</span>
+            <span className="text-xs font-bold text-[var(--muted)]" data-testid="captain-wallet-held">{heldTotal} held · {holdCopy}</span>
             <span className="text-xs font-bold text-[var(--muted)]" data-testid="captain-wallet-total">{walletTotal} total</span>
           </div>
         </div>
@@ -986,7 +990,7 @@ export default function App() {
                   {available} <span className="text-xl text-[var(--gold)]">TFC</span>
                 </p>
                 <p className="mt-1.5 text-sm font-semibold text-[var(--muted)]">
-                  Available · £1 = 100 TFC{heldTotal > 0 ? ` · ${heldTotal} TFC held (fee ${feePreview} + FIRE buffer 500) · ${walletTotal} total` : ` · ${walletTotal} total`}
+                  Available · £1 = 100 TFC{heldTotal > 0 ? ` · ${heldTotal} TFC held (${holdCopy}) · ${walletTotal} total` : ` · ${walletTotal} total`}
                 </p>
               </div>
               <button
@@ -1487,7 +1491,7 @@ export default function App() {
                         ) : null}
                         <p className="flex items-center gap-2 text-base font-extrabold text-[var(--good)]"><Check size={19} strokeWidth={3} /> TFC holds placed — paper journey {dayIndex >= 5 ? "on Legacy/Cash-out" : `on ${STAGES[5 + dayIndex]}`}.</p>
                         <p className="mt-1 text-sm font-semibold text-[var(--muted)]">
-                          Deployment {gbp(split.simulator)} / {gbp(split.journey)} / {gbp(split.safety)}. Wallet {available} available, {heldTotal} held (fee {feePreview} + FIRE buffer 500), {walletTotal} total.
+                          Deployment {gbp(split.simulator)} / {gbp(split.journey)} / {gbp(split.safety)}. Wallet {available} available, {heldTotal} held ({holdCopy}), {walletTotal} total.
                         </p>
                         {simPreview ? (
                           <p data-testid="captain-simulation-banner" className="mt-2 rounded-xl bg-[var(--warn)]/15 px-3 py-2 text-sm font-bold text-[var(--warn)]">
@@ -1688,7 +1692,7 @@ export default function App() {
         <section className="mt-5 rounded-3xl border border-[var(--line)] bg-[var(--panel)] p-6 sm:p-7">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="font-display flex items-center gap-2 text-lg font-black"><LineChart size={19} className="text-[var(--gold)]" /> TFC Ledger</h2>
-            <span className="text-sm font-bold text-[var(--muted)]" data-testid="captain-ledger-wallet">{available} available · {heldTotal} held · {walletTotal} total</span>
+            <span className="text-sm font-bold text-[var(--muted)]" data-testid="captain-ledger-wallet">{available} available · {heldTotal} held ({holdCopy}) · {walletTotal} total</span>
             <div className="ml-auto">
               {confirmReset ? (
                 <span className="flex flex-wrap items-center gap-2">

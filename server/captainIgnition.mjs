@@ -173,6 +173,9 @@ export async function loadCaptainContext(userId, selectedJourneyId = null) {
     const id = String(hold.journey_id);
     heldByJourney[id] = Math.round(((heldByJourney[id] || 0) + Number(hold.amount_tfc || 0)) * 100) / 100;
   }
+  const { holdBreakdownFromRows } = await import('./holdBreakdown.mjs');
+  const holdsBreakdown = holdBreakdownFromRows(holds);
+  const journeyHoldsBreakdown = selected?.id ? holdBreakdownFromRows(holds, selected.id) : holdsBreakdown;
 
   let pauseNewFire = false;
   try {
@@ -207,6 +210,8 @@ export async function loadCaptainContext(userId, selectedJourneyId = null) {
     selected_journey_id: selected?.id || null,
     holds_by_journey: heldByJourney,
     held_total_tfc: Object.values(heldByJourney).reduce((s, n) => s + Number(n || 0), 0),
+    holds_breakdown: holdsBreakdown,
+    journey_holds_breakdown: journeyHoldsBreakdown,
     wallet_truth: {
       available_tfc: Number(walletRes.data?.available_tfc ?? 0),
       held_tfc: Number(walletRes.data?.held_tfc ?? 0),

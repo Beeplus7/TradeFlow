@@ -50,7 +50,7 @@ export type WalletPayload = {
     amount_tfc: number;
     balance_after: number;
     created_at: string;
-    metadata?: { label?: string };
+    metadata?: { label?: string; simulator?: number; journey?: number; safety?: number };
   }[];
 };
 
@@ -62,7 +62,9 @@ export function mapLedger(rows: WalletPayload['ledger']): LedgerEntry[] {
     type: String(r.type),
     label:
       (r.metadata?.label as string) ||
-      String(r.type).replace(/_/g, ' '),
+      (r.type === 'hold' && r.metadata?.simulator != null
+        ? `hold · ${r.metadata.simulator} simulator / ${r.metadata.journey} journey / ${r.metadata.safety} safety`
+        : String(r.type).replace(/_/g, ' ')),
     amount: Number(r.amount_tfc),
     time: new Date(r.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
   }));

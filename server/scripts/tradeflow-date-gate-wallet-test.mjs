@@ -44,8 +44,10 @@ record(
     && captain.includes('Day2 opens') === false
     && captain.includes('nextOpenMessage')
     && captain.includes('SIMULATION preview')
-    && captain.includes('fee ${feePreview} + FIRE buffer 500')
+    && captain.includes('simulator / ${held.journey} journey / ${held.safety} safety')
+    && !captain.includes('held (fee ${feePreview} + FIRE buffer 500)')
     && captain.includes('captain-wallet-held')
+    && uprm.includes('uprm-hold-breakdown')
     && !captain.includes('{split.simulator} TFC simulator')
     && uprm.includes('uprm-wallet-truth')
     && uprm.includes('Market closed — no deployment')
@@ -131,7 +133,8 @@ record(
   ownerBefore.j?.current_stage === 'monday'
     && ownerBefore.j?.gate_status === 'approved'
     && ownerBefore.j?.day1_date === '2026-12-23'
-    && ownerBefore.j?.legacy_date === '2026-12-30'
+    && ownerBefore.j?.day3_date === '2026-12-29'
+    && ownerBefore.j?.legacy_date === '2027-01-04'
     && ownerBefore.holds.filter((h) => h.status === 'active').reduce((s, h) => s + Number(h.amount_tfc || 0), 0) === 1000
     && Number(ownerBefore.wallet?.available_tfc) === 9400
     && Number(ownerBefore.wallet?.held_tfc) === 1000,

@@ -874,7 +874,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
               >
                 <span>TFC balance <b className="text-[var(--gold2)]">{tfc.toFixed(0)} TFC</b></span>
                 <span className="text-[10px] font-extrabold tracking-wider text-[var(--muted)]" data-testid="uprm-wallet-truth">
-                  {tfc.toFixed(0)} available · {tfcHeld.toFixed(0)} held · {tfcTotal.toFixed(0)} total
+                  {tfc.toFixed(0)} available · {tfcHeld.toFixed(0)} held ({Number(desk?.holdBreakdown?.simulator || 0)} simulator / {Number(desk?.holdBreakdown?.journey || 0)} journey / {Number(desk?.holdBreakdown?.safety || 0)} safety) · {tfcTotal.toFixed(0)} total
                 </span>
                 <span className="text-[10px] font-extrabold tracking-wider text-[var(--muted)]">Buy pack →</span>
               </OsNavLink>
@@ -1176,6 +1176,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                 <div className="flex justify-between gap-2"><dt>Feasibility</dt><dd>{sel.score >= 74 ? "Strong" : sel.score >= 68 ? "Workable" : "Weak — hold at gate"}</dd></div>
                 <div>
                   <div className="flex flex-wrap justify-between gap-2"><dt>Deployment split</dt><dd className="text-[var(--muted)]">Sim {gbp(journeyMoney.simulator)} · Journey {gbp(journeyMoney.journey)} · Safety {gbp(journeyMoney.safety)}</dd></div>
+                  <div className="flex flex-wrap justify-between gap-2"><dt>TFC holds</dt><dd className="text-[var(--muted)]" data-testid="uprm-hold-breakdown">{Number(desk?.holdBreakdown?.simulator || 0)} simulator / {Number(desk?.holdBreakdown?.journey || 0)} journey / {Number(desk?.holdBreakdown?.safety || 0)} safety = {Number(desk?.holdBreakdown?.total || sel.heldTfc || 0)}</dd></div>
                   <div className="mt-1 flex h-2.5 overflow-hidden rounded-full">
                     <span className="bg-[#5B8DEF]" style={{ width: `${sel.split[0]}%` }} />
                     <span className="bg-[var(--gold)]" style={{ width: `${sel.split[1]}%` }} />

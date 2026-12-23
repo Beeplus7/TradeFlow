@@ -285,6 +285,8 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
   let selected = null;
   let journeyFeed = [];
   let abandonedJourneys = [];
+  let holdsBreakdown = { simulator: 0, journey: 0, safety: 0, total: 0 };
+  let journeyHoldsBreakdown = holdsBreakdown;
 
   if (schemaReady) {
     const [{ data: rows }, { data: holdRows }] = await Promise.all([
@@ -298,7 +300,7 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
         .limit(20),
       sb
         .from('tfc_holds')
-        .select('journey_id, amount_tfc, status')
+        .select('journey_id, hold_type, amount_tfc, status')
         .eq('user_id', userId)
         .eq('status', 'active'),
     ]);
@@ -307,6 +309,9 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
       const id = String(hold.journey_id);
       heldByJourney[id] = Math.round(((heldByJourney[id] || 0) + Number(hold.amount_tfc || 0)) * 100) / 100;
     }
+    const { holdBreakdownFromRows } = await import('./holdBreakdown.mjs');
+    holdsBreakdown = holdBreakdownFromRows(holdRows);
+    journeyHoldsBreakdown = holdsBreakdown;
 
     journeys = (rows ?? []).map((j, i) => mapJourneyRow(j, i, heldByJourney[j.id] || 0));
     const pick =
@@ -318,6 +323,8 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
     if (pick) {
       const ord = (rows ?? []).indexOf(pick);
       selected = mapJourneyRow(pick, ord >= 0 ? ord : 0, heldByJourney[pick.id] || 0);
+      journeyHoldsBreakdown = holdBreakdownFromRows(holdRows, pick.id);
+      selected.holds_breakdown = journeyHoldsBreakdown;
       journeyFeed = await loadJourneyFeed(sb, userId, pick.id);
     }
     const abandoned = await listAbandonedJourneys(userId);
@@ -353,6 +360,8 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
       paper_mode: true,
       held_by_journey: Object.fromEntries(journeys.map((j) => [j.id, j.held_tfc || 0])),
       held_total_tfc: journeys.reduce((s, j) => s + Number(j.held_tfc || 0), 0),
+      holds_breakdown: holdsBreakdown,
+      journey_holds_breakdown: journeyHoldsBreakdown,
     },
     sync: {
       poll_seconds: 5,

@@ -229,6 +229,7 @@ export function useAnalyticalDesk(token: string | null) {
     statusLine: desk?.header?.status_line ?? '',
     tfcAvailable: desk?.tfc?.available_tfc ?? 0,
     tfcHeld: desk?.tfc?.held_tfc ?? 0,
+    holdBreakdown: desk?.analytical?.journey_holds_breakdown ?? desk?.analytical?.holds_breakdown ?? { simulator: 0, journey: 0, safety: 0, total: 0 },
     guardianArmed: desk?.guardian?.settings?.armed ?? true,
     bots: desk?.bots ?? [],
     gates: desk?.gates,

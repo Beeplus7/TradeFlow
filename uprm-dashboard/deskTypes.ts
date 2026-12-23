@@ -22,6 +22,8 @@ export type DeskPayload = {
       label: string;
     };
     paper_mode: boolean;
+    holds_breakdown?: { simulator: number; journey: number; safety: number; total: number };
+    journey_holds_breakdown?: { simulator: number; journey: number; safety: number; total: number };
   };
   gates?: Record<string, string>;
   error?: string;
@@ -64,6 +66,7 @@ export type ApiJourney = {
   guardian_threshold: number;
   deployment: { simulator: number; journey: number; safety: number };
   held_tfc?: number;
+  holds_breakdown?: { simulator: number; journey: number; safety: number; total: number };
   win_low: number;
   win_high: number;
 };
