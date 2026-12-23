@@ -35,11 +35,101 @@ export function weekdayUtc(isoDate) {
   return new Date(Date.UTC(y, m - 1, d)).getUTCDay();
 }
 
+/** England/Wales bank holidays that close cash indices and most FX desks. */
+export const UK_MARKET_CLOSED = new Set([
+  '2026-01-01',
+  '2026-04-03',
+  '2026-04-06',
+  '2026-05-04',
+  '2026-05-25',
+  '2026-08-31',
+  '2026-12-25',
+  '2026-12-28',
+  '2027-01-01',
+  '2027-03-26',
+  '2027-03-29',
+  '2027-05-03',
+  '2027-05-31',
+  '2027-08-30',
+  '2027-12-27',
+  '2027-12-28',
+]);
+
+export function isUkMarketClosed(isoDate) {
+  return UK_MARKET_CLOSED.has(String(isoDate || ''));
+}
+
 export function isValidTradingDay(isoDate, market) {
   const key = String(market || 'crypto').toLowerCase();
   if (key === 'crypto' || key === 'scan') return true;
   const dow = weekdayUtc(isoDate);
-  return dow !== 0 && dow !== 6;
+  if (dow === 0 || dow === 6) return false;
+  return !isUkMarketClosed(isoDate);
+}
+
+export function marketClosedLabel(isoDate, market) {
+  if (!isoDate) return null;
+  const key = String(market || '').toLowerCase();
+  if (key === 'crypto' || key === 'scan') return null;
+  if (isUkMarketClosed(isoDate)) return 'Market closed — no deployment';
+  return null;
+}
+
+export function journeyClock(now) {
+  if (now instanceof Date && !Number.isNaN(now.getTime())) return now;
+  if (typeof now === 'string' && now) {
+    const parsed = new Date(now);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  if (process.env.NODE_ENV !== 'production' && process.env.TRADEFLOW_TEST_CLOCK) {
+    const parsed = new Date(process.env.TRADEFLOW_TEST_CLOCK);
+    if (!Number.isNaN(parsed.getTime())) return parsed;
+  }
+  return new Date();
+}
+
+export function londonTodayIso(now) {
+  return londonParts(journeyClock(now)).iso;
+}
+
+const NEXT_LIVE_STAGE = {
+  monday: 'tuesday',
+  tuesday: 'wednesday',
+  wednesday: 'thursday',
+  thursday: 'friday',
+  friday: 'legacy_uprm',
+};
+
+export function nextLiveStage(stage) {
+  return NEXT_LIVE_STAGE[String(stage || '')] || null;
+}
+
+export function liveAdvanceGate(journey, targetStage, now) {
+  const current = String(journey?.current_stage || '');
+  const expected = nextLiveStage(current);
+  if (!expected) {
+    return { ok: false, error: 'not_on_live_day', message: 'Journey is not on a live Day 1-5 stage.' };
+  }
+  if (String(targetStage || '') !== expected) {
+    return { ok: false, error: 'invalid_advance', message: 'Live journey advances one dated day at a time.' };
+  }
+  const openDate = dateForStage(journey, expected);
+  if (!openDate) {
+    return { ok: false, error: 'dates_missing', message: 'Day dates are not written yet.' };
+  }
+  const today = londonTodayIso(now);
+  if (today < openDate) {
+    const n = dayNumberForStage(expected);
+    const label = expected === 'legacy_uprm' ? 'Legacy' : `Day${n}`;
+    return {
+      ok: false,
+      error: 'day_not_open',
+      message: `${label} opens ${formatWeekdayDate(openDate)}`,
+      opens_on: openDate,
+      today,
+    };
+  }
+  return { ok: true, today, opens_on: openDate, next_stage: expected };
 }
 
 export function nextValidDay(isoDate, market, { inclusive = false } = {}) {

@@ -63,6 +63,7 @@ type Journey = {
   heldTfc?: number;
   stageLabel?: string;
   dayDates?: Array<string | null>;
+  legacyDate?: string | null;
   planScore?: number | null;
   marketScore?: number | null;
   gateStatus?: string | null;
@@ -141,6 +142,7 @@ function mapJourney(j: ApiJourney): Journey {
     heldTfc: Number(j.held_tfc) || 0,
     stageLabel: j.stage_label,
     dayDates: j.day_dates,
+    legacyDate: j.legacy_date ?? null,
     planScore: j.plan_score ?? null,
     marketScore: j.market_score ?? null,
     gateStatus: j.gate_status ?? null,
@@ -401,6 +403,8 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
     journeys.find((j) => j.id === selectedId) ?? journeys[0] ?? PLACEHOLDER_JOURNEY;
   const selEvents = useMemo(() => events.filter((e) => e.journeyId === sel?.id), [events, sel?.id]);
   const tfc = live && desk ? desk.tfcAvailable : 1240 + journeys.reduce((s, j) => s + j.pl, 0) * 4;
+  const tfcHeld = live && desk ? desk.tfcHeld : journeys.reduce((s, j) => s + Number(j.heldTfc || 0), 0);
+  const tfcTotal = tfc + tfcHeld;
   const journeyMoney = moneyFromAmount(sel.amount);
   const dailyCap = journeyMoney.dailyCap;
   const capUsed = dailyCap * (sel.capUsedPct / 100);
@@ -595,8 +599,50 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
     flash(`FIRE ignition — ${j.name} started at stage Ignition and selected in every card.`);
   };
 
+  const londonToday = () => {
+    const fmt = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" });
+    const parts = Object.fromEntries(fmt.formatToParts(new Date()).map((p) => [p.type, p.value]));
+    return `${parts.year}-${parts.month}-${parts.day}`;
+  };
+  const weekdayDate = (iso: string) => {
+    const [y, m, d] = iso.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d, 12));
+    return `${dt.toLocaleDateString("en-GB", { weekday: "short", timeZone: "UTC" })} ${dt.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}`;
+  };
+  const liveAdvanceBlocked = (() => {
+    if (!live || sel.stage < 5 || sel.stage > 9) return null;
+    const nextDate = sel.stage === 9 ? sel.legacyDate : sel.dayDates?.[sel.stage - 4];
+    if (!nextDate || londonToday() >= nextDate) return null;
+    const label = sel.stage === 9 ? "Legacy" : `Day${sel.stage - 3}`;
+    return `${label} opens ${weekdayDate(nextDate)}`;
+  })();
+  const marketClosed = (iso?: string | null) => {
+    const closed = new Set(["2026-01-01","2026-04-03","2026-04-06","2026-05-04","2026-05-25","2026-08-31","2026-12-25","2026-12-28","2027-01-01","2027-03-26","2027-03-29","2027-05-03","2027-05-31","2027-08-30","2027-12-27","2027-12-28"]);
+    const market = String(sel.market || "").toLowerCase();
+    if (!iso || market === "crypto" || market === "scan") return null;
+    return closed.has(iso) ? "Market closed — no deployment" : null;
+  };
+
   const advanceStage = () => {
     if (sel.stage >= STAGES.length - 1) { flash(`${sel.name} is already at Legacy / Cash-out — the final stage.`); return; }
+    if (live) {
+      if (sel.stage < 5) {
+        flash("Live prep stages stay on the Captain gate. Advance Stage cannot skip Day dates.");
+        return;
+      }
+      if (liveAdvanceBlocked) {
+        flash(liveAdvanceBlocked);
+        return;
+      }
+      const nextDb = ["tuesday", "wednesday", "thursday", "friday", "legacy_uprm"][sel.stage - 5];
+      if (!desk || !nextDb) return;
+      void desk.advanceLiveDay(sel.id, nextDb).then(() => {
+        flash(`${sel.name} advanced on the live dated stage.`);
+      }).catch((e: unknown) => {
+        flash(e instanceof Error ? e.message : "Advance blocked.");
+      });
+      return;
+    }
     const next = sel.stage + 1;
     const gain = Math.round((sel.target / 9 + Math.random() * 1.4) * 100) / 100;
     const pl = Math.round((sel.pl + gain) * 100) / 100;
@@ -827,8 +873,8 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                 title="Open Captain TFC wallet / buy packs"
               >
                 <span>TFC balance <b className="text-[var(--gold2)]">{tfc.toFixed(0)} TFC</b></span>
-                <span className="text-[10px] font-extrabold tracking-wider text-[var(--muted)]">
-                  {Number(sel.heldTfc || 0)} held on {sel.name} · {journeys.reduce((s, j) => s + Number(j.heldTfc || 0), 0)} held across journeys
+                <span className="text-[10px] font-extrabold tracking-wider text-[var(--muted)]" data-testid="uprm-wallet-truth">
+                  {tfc.toFixed(0)} available · {tfcHeld.toFixed(0)} held · {tfcTotal.toFixed(0)} total
                 </span>
                 <span className="text-[10px] font-extrabold tracking-wider text-[var(--muted)]">Buy pack →</span>
               </OsNavLink>
@@ -983,8 +1029,8 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                   <Gauge size={15} /> {live ? 'Open Command Center' : 'Command Center'}
                 </button>
                 <button onClick={() => scrollTo("live-feed")} className={`${btnGhost} inline-flex items-center gap-1.5`}><TrendingUp size={15} /> Live Trading</button>
-                <button onClick={advanceStage} disabled={sel.paused || killed} className={`${btnGold} inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-40`}>
-                  Advance Stage <ChevronRight size={15} />
+                <button onClick={advanceStage} disabled={sel.paused || killed || Boolean(liveAdvanceBlocked)} className={`${btnGold} inline-flex items-center gap-1.5 disabled:cursor-not-allowed disabled:opacity-40`} data-testid="uprm-advance-stage">
+                  {liveAdvanceBlocked || "Advance Stage"} {liveAdvanceBlocked ? null : <ChevronRight size={15} />}
                 </button>
                 <button onClick={() => togglePause()} className={`${btnGhost} inline-flex items-center gap-1.5`}>
                   {sel.paused ? <><Play size={15} /> Resume</> : <><Pause size={15} /> Pause</>}
@@ -1154,7 +1200,8 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                     <p className="font-cond text-lg font-bold leading-none sm:text-xl">{d}</p>
                     <p className="mt-1 text-[11px] font-bold text-[var(--muted)]">{date || "Date set when gate opens"}</p>
                     {!date ? <p className="mt-1 text-[11px] font-extrabold text-[var(--muted)]">WAITING APPROVAL</p> : null}
-                    <p className="mt-1 text-[11px] font-bold text-[var(--muted)]">cap {gbp(dailyCap)}</p>
+                    {marketClosed(date) ? <p className="mt-1 text-[11px] font-extrabold text-[var(--gold2)]">{marketClosed(date)}</p> : null}
+                    <p className="mt-1 text-[11px] font-bold text-[var(--muted)]">{marketClosed(date) ? "no deployment" : `cap ${gbp(dailyCap)}`}</p>
                     <p className={`text-[11px] font-extrabold ${st.cls.split(" ")[0]}`}>{st.label}</p>
                   </div>
                 );
@@ -1271,7 +1318,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
               Safety reserve {gbp(journeyMoney.safety)} stays in this journey's TFC holds. Wallet held total is separate. Everything here is simulated paper trading.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button onClick={advanceStage} disabled={sel.paused || killed} className={`${btnGold} disabled:opacity-40`}>Advance Stage</button>
+              <button onClick={advanceStage} disabled={sel.paused || killed || Boolean(liveAdvanceBlocked)} className={`${btnGold} disabled:opacity-40`}>{liveAdvanceBlocked || "Advance Stage"}</button>
               <button onClick={() => togglePause()} className={btnGhost}>{sel.paused ? "Resume trade" : "Pause trade"}</button>
               {prepStage ? (
                 <button type="button" data-testid="uprm-abandon-live" onClick={() => setAbandonConfirm(true)} className={btnGhost}>
@@ -1389,7 +1436,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
               <span className="ml-1 shrink-0 text-[11px] font-extrabold text-[var(--muted)]">{activeBots} active · {8 - activeBots} standby</span>
             </div>
             <span className="flex shrink-0 items-center gap-1.5 lg:order-last">
-              <span className="rounded-full bg-white/10 px-2 py-1.5 text-[11px] font-extrabold sm:px-2.5 sm:text-xs">{tfc.toFixed(0)} TFC</span>
+              <span className="rounded-full bg-white/10 px-2 py-1.5 text-[11px] font-extrabold sm:px-2.5 sm:text-xs">{tfc.toFixed(0)} avail · {tfcHeld.toFixed(0)} held · {tfcTotal.toFixed(0)} total</span>
               <FireIgnitionControl
                 live={live}
                 className="fire-ball grid h-11 w-11 shrink-0 place-items-center rounded-full border-2 border-[var(--gold2)] bg-[radial-gradient(circle_at_35%_30%,#F6DE8B,var(--gold)_62%,#B8941F)] text-[#14100A] transition hover:scale-105 no-underline"

@@ -154,6 +154,16 @@ export function useAnalyticalDesk(token: string | null) {
     } catch { /* ignore */ }
   }, [token, load]);
 
+  const advanceLiveDay = useCallback(async (journeyId: string, stage: string) => {
+    if (!token) throw new Error('Sign in on TradeFlow OS, then retry Advance.');
+    await apiPost('/api/captain/advance', token, {
+      action: 'advance_day',
+      stage,
+      journey_id: journeyId,
+    });
+    await load();
+  }, [token, load]);
+
   const killSwitch = useCallback(async () => {
     if (!token) return;
     await killSwitchApi(origin, token);
@@ -207,6 +217,7 @@ export function useAnalyticalDesk(token: string | null) {
     abandonJourney,
     deleteAbandonedJourney,
     approveGate,
+    advanceLiveDay,
     killSwitch,
     killed,
     setKilled,

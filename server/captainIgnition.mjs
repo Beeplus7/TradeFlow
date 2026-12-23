@@ -207,6 +207,12 @@ export async function loadCaptainContext(userId, selectedJourneyId = null) {
     selected_journey_id: selected?.id || null,
     holds_by_journey: heldByJourney,
     held_total_tfc: Object.values(heldByJourney).reduce((s, n) => s + Number(n || 0), 0),
+    wallet_truth: {
+      available_tfc: Number(walletRes.data?.available_tfc ?? 0),
+      held_tfc: Number(walletRes.data?.held_tfc ?? 0),
+      total_tfc:
+        Number(walletRes.data?.available_tfc ?? 0) + Number(walletRes.data?.held_tfc ?? 0),
+    },
     prior_journeys: historyRes.data ?? [],
     timeline: timelineRes.data ?? [],
     journey_days: daysRes.data ?? [],
@@ -543,14 +549,26 @@ export async function advanceCaptain(userId, body) {
   if (action === 'advance_day') {
     const stage = String(body.stage);
     if (!STAGES.includes(stage)) return { ok: false, error: 'invalid_stage' };
+    if (body.simulation === true || body.mode === 'simulation') {
+      return {
+        ok: false,
+        error: 'simulation_cannot_write_live',
+        message: 'SIMULATION cannot write the live stage, bank Legacy, or settle holds.',
+      };
+    }
     const { data: dayJourney } = await sb
       .from('captain_journeys')
-      .select('gate_status, day1_date')
+      .select('gate_status, current_stage, day1_date, day2_date, day3_date, day4_date, day5_date, legacy_date, market')
       .eq('id', journeyId)
       .eq('user_id', userId)
       .maybeSingle();
     if (!dayJourney?.day1_date || dayJourney.gate_status !== 'approved') {
       return { ok: false, error: 'gate_not_approved' };
+    }
+    const { liveAdvanceGate } = await import('./journeyDates.mjs');
+    const gate = liveAdvanceGate(dayJourney, stage);
+    if (!gate.ok) {
+      return { ok: false, error: gate.error, message: gate.message, opens_on: gate.opens_on, today: gate.today };
     }
     const { data, error } = await sb.rpc('advance_captain_stage', {
       p_user_id: userId,

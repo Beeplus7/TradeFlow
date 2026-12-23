@@ -202,6 +202,7 @@ export async function loadUpRmDesk(userId, opts = {}) {
       ? {
           available_tfc: Number(tfc.available_tfc ?? 0),
           held_tfc: Number(tfc.held_tfc ?? 0),
+          total_tfc: Number(tfc.available_tfc ?? 0) + Number(tfc.held_tfc ?? 0),
           currency: tfc.currency ?? 'GBP',
           schema_pending: Boolean(tfc.schema_pending),
         }

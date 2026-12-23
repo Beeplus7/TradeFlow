@@ -93,6 +93,7 @@ export function ControlPad() {
   const visible = !loading && Boolean(user) && showOnPath(path);
   const [journey, setJourney] = useState<JourneySnap | null>(null);
   const [tfc, setTfc] = useState(0);
+  const [tfcHeld, setTfcHeld] = useState(0);
   const [killed, setKilled] = useState(false);
   const [unread, setUnread] = useState(0);
   const [launchOpen, setLaunchOpen] = useState(false);
@@ -130,6 +131,7 @@ export function ControlPad() {
         }
       }
       setTfc(Number(desk?.tfc?.available_tfc) || 0);
+      setTfcHeld(Number(desk?.tfc?.held_tfc) || 0);
       const bots = Array.isArray(desk?.bots) ? desk.bots : [];
       setKilled(bots.some((b: { slug?: string; status?: string }) => b.slug === 'guardian' && b.status === 'holding'));
     } catch {
@@ -250,7 +252,7 @@ export function ControlPad() {
 
         <View style={styles.actions}>
           <Pressable testID="control-tfc" style={styles.tfc} onPress={() => go('/app/trade-journey')} accessibilityLabel="TFC balance">
-            <Text style={styles.tfcText}>{Math.round(tfc)} TFC</Text>
+            <Text style={styles.tfcText}>{Math.round(tfc)} avail · {Math.round(tfcHeld)} held · {Math.round(tfc + tfcHeld)} total</Text>
           </Pressable>
           <Pressable testID="control-fire" style={styles.fire} onPress={() => go('/app/trade-journey?ignite=1')} accessibilityLabel="Start new journey">
             <Text style={styles.fireMark}>FIRE</Text>

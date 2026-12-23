@@ -111,10 +111,20 @@ record(
 const fridayAfterCutoff = generateJourneyDates(new Date('2026-12-25T16:00:00Z'), 'forex');
 record(
   'forex-weekend-skip',
-  fridayAfterCutoff.day1_date === '2026-12-28'
-    && fridayAfterCutoff.day2_date === '2026-12-29'
+  fridayAfterCutoff.day1_date === '2026-12-29'
+    && fridayAfterCutoff.day2_date === '2026-12-30'
     && fridayAfterCutoff.same_day_day1 === false,
   `forex Fri 16:00 London Day1=${fridayAfterCutoff.day1_date} Day2=${fridayAfterCutoff.day2_date}`,
+);
+
+const indicesChristmas = generateJourneyDates(new Date('2026-12-23T10:06:00Z'), 'indices');
+record(
+  'indices-christmas-roll',
+  indicesChristmas.day1_date === '2026-12-23'
+    && indicesChristmas.day2_date === '2026-12-24'
+    && indicesChristmas.day3_date === '2026-12-29'
+    && indicesChristmas.day3_date !== '2026-12-25',
+  `indices Day1=${indicesChristmas.day1_date} Day2=${indicesChristmas.day2_date} Day3=${indicesChristmas.day3_date}`,
 );
 
 const saturdayCrypto = generateJourneyDates(new Date('2026-12-26T10:00:00Z'), 'crypto');
@@ -139,7 +149,7 @@ record(
 
 record(
   'legacy-after-day5',
-  saturdayCrypto.legacy_date === '2026-12-31' && fridayAfterCutoff.legacy_date === '2027-01-04',
+  saturdayCrypto.legacy_date === '2026-12-31' && fridayAfterCutoff.legacy_date === '2027-01-06',
   `crypto legacy=${saturdayCrypto.legacy_date}; forex legacy=${fridayAfterCutoff.legacy_date}`,
 );
 

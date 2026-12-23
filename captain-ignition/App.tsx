@@ -20,7 +20,7 @@ import {
 import { StageExplainer, seenStageKey } from "./StageExplainer";
 import { buildGuardianExplainer, buildStageExplainer } from "./stageExplainers";
 import { ASSESSMENT_GATE, assessmentGate, stageIndex, stageLabel } from "./stageModel";
-import { dayCardLabel, stageDisplay, waitingApprovalLabel, waitingDateLabel } from "./dayLabels";
+import { dayCardLabel, marketClosedLabel, nextOpenMessage, stageDisplay, waitingApprovalLabel, waitingDateLabel } from "./dayLabels";
 import type { LedgerEntry } from "./types";
 
 type Step = UiStep;
@@ -150,7 +150,10 @@ export default function App() {
   const stepRef = useRef<Step>("idle");
 
   const [available, setAvailable] = useState(0);
+  const [walletHeld, setWalletHeld] = useState(0);
   const [held, setHeld] = useState<Held>({ simulator: 0, journey: 0, safety: 0 });
+  const [simPreview, setSimPreview] = useState(false);
+  const [simDayIndex, setSimDayIndex] = useState(0);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [step, setStep] = useState<Step>("idle");
   journeyIdRef.current = journeyId;
@@ -194,11 +197,12 @@ export default function App() {
 
   const applyWallet = useCallback((w: WalletPayload) => {
     setAvailable(Number(w.available ?? 0));
-    const heldTotal = Number(w.held ?? 0);
+    const nextHeld = Number(w.held ?? 0);
+    setWalletHeld(nextHeld);
     setHeld({
-      simulator: Math.round(heldTotal * 0.1 * 100) / 100,
-      journey: Math.round(heldTotal * 0.7 * 100) / 100,
-      safety: Math.round(heldTotal * 0.2 * 100) / 100,
+      simulator: Math.round(nextHeld * 0.1 * 100) / 100,
+      journey: Math.round(nextHeld * 0.7 * 100) / 100,
+      safety: Math.round(nextHeld * 0.2 * 100) / 100,
     });
     setLedger(mapLedger(w.ledger));
   }, []);
@@ -219,6 +223,10 @@ export default function App() {
     setPaused(j.status === "paused");
     setHoldsPlaced(holdsPlacedFromJourney(j));
     const stage = String(j.current_stage || "ignition");
+    const dayMap: Record<string, number> = { monday: 0, tuesday: 1, wednesday: 2, thursday: 3, friday: 4, legacy_uprm: 5 };
+    if (stage in dayMap) setDayIndex(dayMap[stage]);
+    else setDayIndex(0);
+    setSimPreview(false);
     try {
       const key = seenStageKey(j.id, stage);
       const seen = window.sessionStorage.getItem(key) === "1";
@@ -226,14 +234,6 @@ export default function App() {
       window.sessionStorage.setItem(key, "1");
     } catch {
       setExplainerRepeat(j.status === "paused");
-    }
-    const dep = j.deployment as { journey?: number } | undefined;
-    if (dep?.journey) {
-      setHeld({
-        simulator: Math.round((j.amount_gbp ?? 0) * 0.1 * 100) / 100,
-        journey: Math.round((j.amount_gbp ?? 0) * 0.7 * 100) / 100,
-        safety: Math.round((j.amount_gbp ?? 0) * 0.2 * 100) / 100,
-      });
     }
     if ((j.scan_result as { items?: unknown[] })?.items?.length) setScanTick(3);
     else setScanTick(0);
@@ -298,7 +298,8 @@ export default function App() {
     else void fire();
   }, [token]);
 
-  const heldTotal = held.simulator + held.journey + held.safety;
+  const heldTotal = walletHeld;
+  const walletTotal = available + walletHeld;
   const split = {
     simulator: Math.round(answers.amount * 0.1),
     journey: Math.round(answers.amount * 0.7),
@@ -319,7 +320,7 @@ export default function App() {
     approvalExpiresAt,
     day1Date: dayDates[0],
     market: answers.market,
-    held: held.simulator + held.journey + held.safety,
+    held: walletHeld,
     available,
   });
   const guardianCopy = buildGuardianExplainer({
@@ -749,19 +750,43 @@ export default function App() {
     if (token) await syncProduction();
   }
 
-  function advanceDay() {
+  const liveAdvanceBlocked = nextOpenMessage(dayIndex, dayDates, legacyDate);
+
+  async function advanceDay() {
     if (dayIndex >= 5) return;
-    const next = dayIndex + 1;
-    setDayIndex(next);
-    const nextStage = next >= 5 ? "legacy_uprm" : ["monday", "tuesday", "wednesday", "thursday", "friday"][next];
-    setCurrentStage(nextStage);
-    setExplainerRepeat(false);
-    if (next >= 5) {
-      rememberJourney("Journey complete — Legacy/Cash-out");
-      setNotice("Day 5 complete. Journey banked to Legacy/Cash-out in your saved record.");
-    } else {
-      setNotice(`${STAGES[5 + next]} — paper journey advanced (prototype simulation).`);
+    if (liveAdvanceBlocked) {
+      setNotice(liveAdvanceBlocked);
+      return;
     }
+    if (!token || !journeyId) return;
+    const next = dayIndex + 1;
+    const nextStage = next >= 5 ? "legacy_uprm" : ["monday", "tuesday", "wednesday", "thursday", "friday"][next];
+    try {
+      const res = await apiPost<{ journey?: ApiJourney; message?: string }>("/api/captain/advance", token, {
+        action: "advance_day",
+        stage: nextStage,
+        journey_id: journeyId,
+      });
+      if (res.journey) hydrateJourney(res.journey);
+      setExplainerRepeat(false);
+      await syncProduction();
+      setNotice(next >= 5 ? "Legacy/Cash-out date reached. Holds stay locked until settlement." : `${STAGES[5 + next]} is open.`);
+    } catch (e) {
+      const err = e as { message?: string; body?: { message?: string } };
+      setNotice(err.body?.message || err.message || liveAdvanceBlocked || "Advance blocked.");
+    }
+  }
+
+  function previewSimulationDay() {
+    if (simDayIndex >= 5) return;
+    const next = simDayIndex + 1;
+    setSimPreview(true);
+    setSimDayIndex(next);
+    setNotice(
+      next >= 5
+        ? "SIMULATION only — live stage, Legacy bank, and holds are unchanged."
+        : `SIMULATION Day ${next + 1} preview. Live stage stays on ${STAGES[5 + dayIndex]}. Holds stay locked.`,
+    );
   }
 
   async function resetPrototype() {
@@ -807,9 +832,9 @@ export default function App() {
           <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold tracking-widest text-[var(--muted)]">TFC PROTOTYPE CHECKOUT</span>
           <div className="ml-auto flex items-center gap-2 rounded-full bg-[var(--navy-3)] px-3.5 py-1.5">
             <Coins size={16} className="text-[var(--gold)]" />
-            <span className="font-display text-base font-black">{available} TFC</span>
-            {heldTotalAll > 0 && <span className="text-xs font-bold text-[var(--muted)]">+ {heldTotalAll} held across journeys</span>}
-            {journeyId && holdsByJourney[journeyId] ? <span className="text-xs font-bold text-[var(--muted)]">{holdsByJourney[journeyId]} held on this journey</span> : null}
+            <span className="font-display text-base font-black" data-testid="captain-wallet-available">{available} TFC</span>
+            <span className="text-xs font-bold text-[var(--muted)]" data-testid="captain-wallet-held">{heldTotal} held</span>
+            <span className="text-xs font-bold text-[var(--muted)]" data-testid="captain-wallet-total">{walletTotal} total</span>
           </div>
         </div>
       </header>
@@ -961,7 +986,7 @@ export default function App() {
                   {available} <span className="text-xl text-[var(--gold)]">TFC</span>
                 </p>
                 <p className="mt-1.5 text-sm font-semibold text-[var(--muted)]">
-                  Available · £1 = 100 TFC{heldTotal > 0 ? ` · ${heldTotal} TFC held (${held.simulator} simulator / ${held.journey} journey / ${held.safety} safety)` : ""}
+                  Available · £1 = 100 TFC{heldTotal > 0 ? ` · ${heldTotal} TFC held (fee ${feePreview} + FIRE buffer 500) · ${walletTotal} total` : ` · ${walletTotal} total`}
                 </p>
               </div>
               <button
@@ -1224,7 +1249,8 @@ export default function App() {
                       <div key={d} className={`rounded-2xl px-2 py-3 text-center ${state === "current" ? "border border-[var(--gold)] bg-[var(--gold)]/15" : "bg-white/5 opacity-70"}`}>
                         <p className="font-display text-sm font-black sm:text-base">{card.title}</p>
                         <p className="mt-0.5 text-[10px] font-bold text-[var(--muted)]">{waiting ? waitingDateLabel() : card.secondary}</p>
-                        <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{gbp(split.journey / 5)}</p>
+                        <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{marketClosedLabel(dayDates[i], answers.market) ? "No deployment" : gbp(split.journey / 5)}</p>
+                        {marketClosedLabel(dayDates[i], answers.market) ? <p className="mt-0.5 text-[10px] font-extrabold text-[var(--warn)]">{marketClosedLabel(dayDates[i], answers.market)}</p> : null}
                         <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-extrabold tracking-wide text-[var(--muted)]">
                           {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : state === "waiting" ? <><Lock size={11} /> {waitingApprovalLabel()}</> : <><Lock size={11} /> LOCKED</>}
                         </p>
@@ -1420,7 +1446,8 @@ export default function App() {
                         <div key={d} data-testid={`captain-day-${i + 1}`} className={`rounded-2xl px-2 py-3 text-center ${state === "current" ? "border border-[var(--gold)] bg-[var(--gold)]/15" : "bg-white/5 opacity-70"}`}>
                           <p className="font-display text-sm font-black sm:text-base">{card.title}</p>
                           <p className="mt-0.5 text-[10px] font-bold text-[var(--muted)]">{waiting ? waitingDateLabel() : card.secondary}</p>
-                          <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{gbp(split.journey / 5)}</p>
+                          <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{marketClosedLabel(dayDates[i], answers.market) ? "No deployment" : gbp(split.journey / 5)}</p>
+                          {marketClosedLabel(dayDates[i], answers.market) ? <p className="mt-0.5 text-[10px] font-extrabold text-[var(--warn)]">{marketClosedLabel(dayDates[i], answers.market)}</p> : null}
                           <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-extrabold tracking-wide text-[var(--muted)]">
                             {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : state === "waiting" ? <><Lock size={11} /> {waitingApprovalLabel()}</> : <><Lock size={11} /> LOCKED</>}
                           </p>
@@ -1458,14 +1485,35 @@ export default function App() {
                         {approveOk ? (
                           <p data-testid="captain-approve-success" className="mb-3 rounded-xl bg-[var(--good)]/15 px-3 py-2 text-sm font-bold text-[var(--good)]">{approveOk}</p>
                         ) : null}
-                        <p className="flex items-center gap-2 text-base font-extrabold text-[var(--good)]"><Check size={19} strokeWidth={3} /> TFC holds placed — paper journey {dayIndex >= 5 ? "complete, banked to Legacy/Cash-out" : `on ${STAGES[5 + dayIndex]}`}.</p>
+                        <p className="flex items-center gap-2 text-base font-extrabold text-[var(--good)]"><Check size={19} strokeWidth={3} /> TFC holds placed — paper journey {dayIndex >= 5 ? "on Legacy/Cash-out" : `on ${STAGES[5 + dayIndex]}`}.</p>
                         <p className="mt-1 text-sm font-semibold text-[var(--muted)]">
-                          {split.simulator} TFC simulator · {split.journey} TFC journey · {split.safety} TFC safety. Wallet now shows {available} available, {heldTotal} held.
+                          Deployment {gbp(split.simulator)} / {gbp(split.journey)} / {gbp(split.safety)}. Wallet {available} available, {heldTotal} held (fee {feePreview} + FIRE buffer 500), {walletTotal} total.
                         </p>
+                        {simPreview ? (
+                          <p data-testid="captain-simulation-banner" className="mt-2 rounded-xl bg-[var(--warn)]/15 px-3 py-2 text-sm font-bold text-[var(--warn)]">
+                            SIMULATION preview Day {Math.min(simDayIndex + 1, 5)}. Live stage stays {STAGES[5 + Math.min(dayIndex, 5)]}. Holds stay locked. Legacy is not banked.
+                          </p>
+                        ) : null}
                         <div className="mt-4 flex flex-wrap gap-2.5">
                           {dayIndex < 5 && (
-                            <button onClick={advanceDay} disabled={paused} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-3 text-sm font-black text-[var(--navy)] transition enabled:hover:bg-[var(--gold-2)] disabled:opacity-40">
-                              <Play size={15} strokeWidth={3} /> Advance paper journey to {STAGES[6 + dayIndex]}
+                            <button
+                              type="button"
+                              data-testid="captain-advance-day"
+                              onClick={() => void advanceDay()}
+                              disabled={paused || Boolean(liveAdvanceBlocked)}
+                              className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-5 py-3 text-sm font-black text-[var(--navy)] transition enabled:hover:bg-[var(--gold-2)] disabled:opacity-40"
+                            >
+                              <Play size={15} strokeWidth={3} /> {liveAdvanceBlocked || `Advance to ${STAGES[6 + dayIndex]}`}
+                            </button>
+                          )}
+                          {dayIndex < 5 && (
+                            <button
+                              type="button"
+                              data-testid="captain-simulation-preview"
+                              onClick={previewSimulationDay}
+                              className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20"
+                            >
+                              SIMULATION preview next day
                             </button>
                           )}
                           <button onClick={startAgain} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
@@ -1640,7 +1688,7 @@ export default function App() {
         <section className="mt-5 rounded-3xl border border-[var(--line)] bg-[var(--panel)] p-6 sm:p-7">
           <div className="flex flex-wrap items-center gap-3">
             <h2 className="font-display flex items-center gap-2 text-lg font-black"><LineChart size={19} className="text-[var(--gold)]" /> TFC Ledger</h2>
-            <span className="text-sm font-bold text-[var(--muted)]">{available} available · {heldTotal} held</span>
+            <span className="text-sm font-bold text-[var(--muted)]" data-testid="captain-ledger-wallet">{available} available · {heldTotal} held · {walletTotal} total</span>
             <div className="ml-auto">
               {confirmReset ? (
                 <span className="flex flex-wrap items-center gap-2">

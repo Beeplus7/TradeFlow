@@ -7,7 +7,7 @@ export type DeskPayload = {
     status_line: string;
     elite_code: string;
   };
-  tfc?: { available_tfc: number; held_tfc: number; schema_pending?: boolean };
+  tfc?: { available_tfc: number; held_tfc: number; total_tfc?: number; schema_pending?: boolean };
   guardian?: { settings?: { armed?: boolean; threshold_pct?: number } };
   bots?: { slug: string; name: string; status: string; fired_count: number }[];
   analytical?: {
