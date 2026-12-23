@@ -1086,6 +1086,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                     <div className={`h-full rounded-full ${sel.score >= 68 ? "bg-[var(--green)]" : "bg-[var(--amber)]"}`} style={{ width: `${sel.score}%` }} />
                     <span aria-hidden className="absolute top-[-3px] h-[14px] w-[2px] bg-white" style={{ left: "68%" }} />
                   </div>
+                  {approveOk ? <p data-testid="uprm-approve-success" className="mt-2 text-xs font-bold text-[var(--green)]">{approveOk}</p> : null}
                   {live && sel.gateStatus === "awaiting_approval" ? (
                     <div data-testid="uprm-gate-approval" className="mt-3 rounded-xl border border-[var(--gold)]/40 bg-[var(--gold)]/10 p-3">
                       <p className="text-xs font-extrabold text-[var(--gold2)]">Gate OPEN AWAITING APPROVAL. Approve to lock TFC holds and write Day 1–5 dates.</p>
@@ -1123,7 +1124,6 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                           }}>Retry Approve</button>
                         </div>
                       ) : null}
-                      {approveOk ? <p data-testid="uprm-approve-success" className="mt-2 text-xs font-bold text-[var(--green)]">{approveOk}</p> : null}
                     </div>
                   ) : null}
                 </div>

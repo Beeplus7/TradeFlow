@@ -1455,6 +1455,9 @@ export default function App() {
                       </div>
                     ) : holdsPlaced ? (
                       <div>
+                        {approveOk ? (
+                          <p data-testid="captain-approve-success" className="mb-3 rounded-xl bg-[var(--good)]/15 px-3 py-2 text-sm font-bold text-[var(--good)]">{approveOk}</p>
+                        ) : null}
                         <p className="flex items-center gap-2 text-base font-extrabold text-[var(--good)]"><Check size={19} strokeWidth={3} /> TFC holds placed — paper journey {dayIndex >= 5 ? "complete, banked to Legacy/Cash-out" : `on ${STAGES[5 + dayIndex]}`}.</p>
                         <p className="mt-1 text-sm font-semibold text-[var(--muted)]">
                           {split.simulator} TFC simulator · {split.journey} TFC journey · {split.safety} TFC safety. Wallet now shows {available} available, {heldTotal} held.
