@@ -12,6 +12,10 @@ export function waitingDateLabel(): string {
   return 'Date set when gate opens';
 }
 
+export function waitingApprovalLabel(): string {
+  return 'WAITING APPROVAL';
+}
+
 export function dayCardLabel(
   index: number,
   dates: Array<string | null | undefined>,

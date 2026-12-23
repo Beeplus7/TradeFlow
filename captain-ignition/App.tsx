@@ -20,7 +20,7 @@ import {
 import { StageExplainer, seenStageKey } from "./StageExplainer";
 import { buildGuardianExplainer, buildStageExplainer } from "./stageExplainers";
 import { ASSESSMENT_GATE, assessmentGate, stageIndex, stageLabel } from "./stageModel";
-import { dayCardLabel, stageDisplay, waitingDateLabel } from "./dayLabels";
+import { dayCardLabel, stageDisplay, waitingApprovalLabel, waitingDateLabel } from "./dayLabels";
 import type { LedgerEntry } from "./types";
 
 type Step = UiStep;
@@ -170,6 +170,9 @@ export default function App() {
   const [customMode, setCustomMode] = useState<"" | "amount" | "target">("");
   const [customValue, setCustomValue] = useState("");
   const [notice, setNotice] = useState("");
+  const [approving, setApproving] = useState(false);
+  const [approveError, setApproveError] = useState("");
+  const [approveOk, setApproveOk] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
   const [paperNotice, setPaperNotice] = useState(
     "PAPER / SIMULATOR — prototype market scan, not live exchange prices. TFC packs use Stripe test mode.",
@@ -607,13 +610,42 @@ export default function App() {
     }
   }
 
+  function approvePlainError(e: unknown): string {
+    const err = e as { body?: { error?: string; message?: string }; message?: string };
+    if (err.body?.message) return err.body.message;
+    const code = err.body?.error || "";
+    const map: Record<string, string> = {
+      not_at_assessment: "This journey is not ready for approval yet. Wait for the Assessment card, then retry.",
+      gate_not_awaiting_approval: "The gate is not open for approval. Keep scanning until the score is 68% or higher.",
+      score_below_gate: "The score is under 68%. Keep scanning or re-plan before approving.",
+      score_expired: "The assessment score expired. Keep scanning for a fresh score, then approve.",
+      approval_expired: "The 12-hour approval window closed. Keep scanning for a fresh score, then approve.",
+      insufficient_tfc: "Not enough TFC to lock holds. Buy a pack, then retry Approve.",
+      fire_paused: "New FIRE is paused by TradeFlow admin. Existing journeys keep running.",
+      journey_forbidden: "This journey is not on your account.",
+      invalid_session: "Sign in again, then retry Approve.",
+    };
+    return map[code] || err.message || "Approval failed. Retry Approve gate / lock holds.";
+  }
+
   async function placeHolds() {
-    if (!token || !journeyId || holdsPlaced) return;
-  if (available < answers.amount) {
-      setNotice("Insufficient TFC — buy a pack below. Journey pauses at TFC holds until funded.");
-      setPaused(true);
+    if (approving || holdsPlaced) return;
+    if (!token) {
+      setApproveError("Sign in on TradeFlow OS, then retry Approve gate / lock holds.");
       return;
     }
+    if (!journeyId) {
+      setApproveError("Journey id missing. Reload Trade Journey, then retry Approve.");
+      return;
+    }
+    if (available < requiredPreview) {
+      setApproveError(`Not enough TFC to lock holds. Need ${requiredPreview} TFC (fee + FIRE buffer). Buy a pack, then retry.`);
+      setNotice("Insufficient TFC — buy a pack below. Journey pauses at TFC holds until funded.");
+      return;
+    }
+    setApproving(true);
+    setApproveError("");
+    setApproveOk("");
     try {
       const res = await apiPost<{ journey?: ApiJourney; holds?: Record<string, number> }>(
         `/api/captain/journeys/${journeyId}/approve`,
@@ -631,22 +663,28 @@ export default function App() {
         stage: "Gate approved — Day 1 dated",
         when: new Date().toLocaleDateString(),
       });
-      setNotice("Gate approved. TFC holds locked on this journey. Day 1 date written. Wallet updated from server ledger.");
+      const ok = "Gate approved. TFC holds locked on this journey. Day 1 date written. Wallet updated from server ledger.";
+      setApproveOk(ok);
+      setNotice(ok);
       await syncProduction();
     } catch (e) {
-      const err = e as { body?: { error?: string; needs_pack?: boolean; journey?: ApiJourney } };
+      const err = e as { body?: { error?: string; needs_pack?: boolean; journey?: ApiJourney; message?: string } };
+      const plain = approvePlainError(e);
+      setApproveError(plain);
       if (err.body?.error === "insufficient_tfc") {
         if (err.body.journey) hydrateJourney(err.body.journey);
         setPaused(true);
-        setNotice("Insufficient TFC — buy a pack to continue. No funds moved.");
+        setNotice(plain);
         return;
       }
       if (err.body?.error === "fire_paused") {
         setFirePaused(true);
-        setNotice(err.body.message || "New FIRE is temporarily paused by TradeFlow admin. Existing journeys are unaffected.");
+        setNotice(plain);
         return;
       }
-      setNotice(e instanceof Error ? e.message : "holds_failed");
+      setNotice(plain);
+    } finally {
+      setApproving(false);
     }
   }
 
@@ -1179,15 +1217,16 @@ export default function App() {
                 )}
                 <div className="mt-4 grid grid-cols-5 gap-2">
                   {DAYS.map((d, i) => {
-                    const state = !holdsPlaced ? "locked" : i < dayIndex ? "done" : i === dayIndex ? "current" : "locked";
+                    const waiting = !holdsPlaced || !dayDates[0];
+                    const state = waiting ? "waiting" : i < dayIndex ? "done" : i === dayIndex ? "current" : "locked";
                     const card = dayCardLabel(i, dayDates);
                     return (
                       <div key={d} className={`rounded-2xl px-2 py-3 text-center ${state === "current" ? "border border-[var(--gold)] bg-[var(--gold)]/15" : "bg-white/5 opacity-70"}`}>
                         <p className="font-display text-sm font-black sm:text-base">{card.title}</p>
-                        <p className="mt-0.5 text-[10px] font-bold text-[var(--muted)]">{card.secondary}</p>
+                        <p className="mt-0.5 text-[10px] font-bold text-[var(--muted)]">{waiting ? waitingDateLabel() : card.secondary}</p>
                         <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{gbp(split.journey / 5)}</p>
                         <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-extrabold tracking-wide text-[var(--muted)]">
-                          {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : <><Lock size={11} /> LOCKED</>}
+                          {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : state === "waiting" ? <><Lock size={11} /> {waitingApprovalLabel()}</> : <><Lock size={11} /> LOCKED</>}
                         </p>
                       </div>
                     );
@@ -1374,15 +1413,16 @@ export default function App() {
                   <h3 className="mt-6 text-xs font-extrabold tracking-widest text-[var(--muted)]">THE WEEK — DAILY CAP {gbp(split.journey / 5)}</h3>
                   <div className="mt-3 grid grid-cols-5 gap-2">
                     {DAYS.map((d, i) => {
-                      const state = !holdsPlaced ? (i === 0 ? "current" : "locked") : i < dayIndex ? "done" : i === dayIndex ? "current" : "locked";
+                      const waiting = !holdsPlaced || !dayDates[0];
+                      const state = waiting ? "waiting" : i < dayIndex ? "done" : i === dayIndex ? "current" : "locked";
                       const card = dayCardLabel(i, dayDates);
                       return (
-                        <div key={d} className={`rounded-2xl px-2 py-3 text-center ${state === "current" ? "border border-[var(--gold)] bg-[var(--gold)]/15" : "bg-white/5 opacity-70"}`}>
+                        <div key={d} data-testid={`captain-day-${i + 1}`} className={`rounded-2xl px-2 py-3 text-center ${state === "current" ? "border border-[var(--gold)] bg-[var(--gold)]/15" : "bg-white/5 opacity-70"}`}>
                           <p className="font-display text-sm font-black sm:text-base">{card.title}</p>
-                          <p className="mt-0.5 text-[10px] font-bold text-[var(--muted)]">{card.secondary}</p>
+                          <p className="mt-0.5 text-[10px] font-bold text-[var(--muted)]">{waiting ? waitingDateLabel() : card.secondary}</p>
                           <p className="mt-0.5 text-xs font-extrabold text-[var(--gold-2)]">{gbp(split.journey / 5)}</p>
                           <p className="mt-1.5 flex items-center justify-center gap-1 text-[10px] font-extrabold tracking-wide text-[var(--muted)]">
-                            {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : <><Lock size={11} /> LOCKED</>}
+                            {state === "done" ? <><Check size={11} /> DONE</> : state === "current" ? <><Unlock size={11} /> CURRENT</> : state === "waiting" ? <><Lock size={11} /> {waitingApprovalLabel()}</> : <><Lock size={11} /> LOCKED</>}
                           </p>
                         </div>
                       );
@@ -1450,15 +1490,26 @@ export default function App() {
                       <div>
                         <div data-testid="captain-gate-approval">
                         <p className="text-base font-extrabold">Gate OPEN AWAITING APPROVAL. Balance covers it: {available} TFC available.</p>
-                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Approving locks {answers.amount} TFC into simulator, journey and safety holds on this journey only, then writes Day 1–5 dates. Trading does not start until you approve. Approval window 12 hours.</p>
+                        <p className="mt-1 text-sm font-semibold text-[var(--muted)]">Approving locks {requiredPreview} TFC (fee {feePreview} + FIRE buffer 500; £1 = 100 TFC) into simulator, journey and safety holds on this journey only, then writes Day 1–5 dates. Trading does not start until you approve. Approval window 12 hours.</p>
                         <div className="mt-4 flex flex-wrap gap-2.5">
-                          <button data-testid="captain-approve-gate" onClick={placeHolds} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-6 py-3.5 text-base font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98]">
-                            <Flame size={18} strokeWidth={2.6} /> Approve gate / lock holds
+                          <button data-testid="captain-approve-gate" type="button" disabled={approving} onClick={() => void placeHolds()} className="flex items-center gap-2 rounded-full bg-[var(--gold)] px-6 py-3.5 text-base font-black text-[var(--navy)] transition hover:bg-[var(--gold-2)] active:scale-[0.98] disabled:opacity-50">
+                            <Flame size={18} strokeWidth={2.6} /> {approving ? "Approving..." : "Approve gate / lock holds"}
                           </button>
                           <button onClick={startAgain} className="flex items-center gap-2 rounded-full bg-white/10 px-5 py-3 text-sm font-extrabold transition hover:bg-white/20">
                             <RotateCcw size={15} /> Re-plan
                           </button>
                         </div>
+                        {approveError ? (
+                          <div data-testid="captain-approve-error" className="mt-3 rounded-xl border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-sm font-bold text-rose-100">
+                            <p>{approveError}</p>
+                            <button type="button" data-testid="captain-approve-retry" disabled={approving} onClick={() => void placeHolds()} className="mt-2 rounded-full bg-white/10 px-3 py-1.5 text-xs font-extrabold">
+                              Retry Approve
+                            </button>
+                          </div>
+                        ) : null}
+                        {approveOk ? (
+                          <p data-testid="captain-approve-success" className="mt-3 rounded-xl bg-[var(--good)]/15 px-3 py-2 text-sm font-bold text-[var(--good)]">{approveOk}</p>
+                        ) : null}
                         </div>
                       </div>
                     )}

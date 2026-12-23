@@ -145,6 +145,15 @@ export function useAnalyticalDesk(token: string | null) {
     await load();
   }, [token, load]);
 
+  const approveGate = useCallback(async (journeyId: string) => {
+    if (!token) throw new Error('Sign in on TradeFlow OS, then retry Approve gate / lock holds.');
+    await apiPost(`/api/captain/journeys/${journeyId}/approve`, token);
+    await load();
+    try {
+      window.parent.postMessage({ type: 'tradeflow_pad_refresh' }, window.location.origin);
+    } catch { /* ignore */ }
+  }, [token, load]);
+
   const killSwitch = useCallback(async () => {
     if (!token) return;
     await killSwitchApi(origin, token);
@@ -197,6 +206,7 @@ export function useAnalyticalDesk(token: string | null) {
     resumeJourney,
     abandonJourney,
     deleteAbandonedJourney,
+    approveGate,
     killSwitch,
     killed,
     setKilled,

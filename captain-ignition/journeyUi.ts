@@ -79,7 +79,10 @@ export function journeyToUiStep(j: ApiJourney | null | undefined): UiStep {
     // even if amount/target were saved later on the same stage.
     return 'scan';
   }
-  if (stage === 'simulation') return 'fleet';
+  if (stage === 'simulation') {
+    if (j.gate_status === 'awaiting_approval' || Number(j.assessment_score) > 0) return 'result';
+    return 'fleet';
+  }
   if (stage === 'assessment') return 'result';
   if (stage === 'tfc_holds') {
     if (j.status === 'paused' && !holdsPlacedFromJourney(j)) return 'result';

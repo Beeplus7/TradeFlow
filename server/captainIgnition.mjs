@@ -415,6 +415,31 @@ export async function advanceCaptain(userId, body) {
       go_pct: 68,
       note: 'Day 1 to Day 5 paper path simulated — not a guarantee of live results',
     };
+    const { data: current } = await sb
+      .from('captain_journeys')
+      .select('*')
+      .eq('id', journeyId)
+      .eq('user_id', userId)
+      .maybeSingle();
+    if (!current) return { ok: false, error: 'journey_forbidden', status: 403 };
+    const stageOrder = [
+      'ignition',
+      'market_scan',
+      'simulation',
+      'assessment',
+      'tfc_holds',
+      'monday',
+      'tuesday',
+      'wednesday',
+      'thursday',
+      'friday',
+      'legacy_uprm',
+    ];
+    const here = stageOrder.indexOf(String(current.current_stage || 'ignition'));
+    const assessmentAt = stageOrder.indexOf('assessment');
+    if (here >= assessmentAt || current.gate_status === 'awaiting_approval' || current.gate_status === 'approved') {
+      return { ok: true, journey: current, simulation: current.simulation_result || sim, skipped_regression: true };
+    }
     const { data, error } = await sb.rpc('advance_captain_stage', {
       p_user_id: userId,
       p_stage: 'simulation',

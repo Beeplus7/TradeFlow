@@ -388,6 +388,9 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
   const [notice, setNotice] = useState("");
   const [fireConfirm, setFireConfirm] = useState(false);
   const [abandonConfirm, setAbandonConfirm] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const [approveError, setApproveError] = useState("");
+  const [approveOk, setApproveOk] = useState("");
   const [savedNote, setSavedNote] = useState("Loading saved records…");
   const [tickCount, setTickCount] = useState(0);
   const settingsRec = useRef<string | null>(null);
@@ -734,6 +737,9 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
   }, [sel.id, sel.paused, killed]);
 
   const dayStatus = (dayIdx: number) => {
+    if (!sel.dayDates?.[0] || sel.gateStatus === "awaiting_approval") {
+      return { label: "WAITING APPROVAL", cls: "text-[var(--muted)] border-white/15" };
+    }
     const stageForDay = 5 + dayIdx;
     if (sel.stage > stageForDay) return { label: "Done", cls: "text-[var(--green)] border-[var(--green)]/50" };
     if (sel.stage === stageForDay) return { label: sel.paused ? "Paused" : "Live now", cls: "text-[var(--gold)] border-[var(--gold)]" };
@@ -1080,6 +1086,46 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                     <div className={`h-full rounded-full ${sel.score >= 68 ? "bg-[var(--green)]" : "bg-[var(--amber)]"}`} style={{ width: `${sel.score}%` }} />
                     <span aria-hidden className="absolute top-[-3px] h-[14px] w-[2px] bg-white" style={{ left: "68%" }} />
                   </div>
+                  {live && sel.gateStatus === "awaiting_approval" ? (
+                    <div data-testid="uprm-gate-approval" className="mt-3 rounded-xl border border-[var(--gold)]/40 bg-[var(--gold)]/10 p-3">
+                      <p className="text-xs font-extrabold text-[var(--gold2)]">Gate OPEN AWAITING APPROVAL. Approve to lock TFC holds and write Day 1–5 dates.</p>
+                      <button
+                        type="button"
+                        data-testid="uprm-approve-gate"
+                        disabled={approving || !desk}
+                        onClick={() => {
+                          if (!desk || approving) return;
+                          setApproving(true);
+                          setApproveError("");
+                          setApproveOk("");
+                          void desk.approveGate(sel.id).then(() => {
+                            setApproveOk("Gate approved. TFC holds locked. Day 1–5 dates written.");
+                          }).catch((e: unknown) => {
+                            setApproveError(e instanceof Error ? e.message : "Approval failed. Retry Approve gate / lock holds.");
+                          }).finally(() => setApproving(false));
+                        }}
+                        className={`${btnGold} mt-2 disabled:opacity-50`}
+                      >
+                        {approving ? "Approving..." : "Approve gate / lock holds"}
+                      </button>
+                      {approveError ? (
+                        <div data-testid="uprm-approve-error" className="mt-2 text-xs font-bold text-[var(--red)]">
+                          <p>{approveError}</p>
+                          <button type="button" data-testid="uprm-approve-retry" className={`${btnGhost} mt-2`} disabled={approving} onClick={() => {
+                            if (!desk || approving) return;
+                            setApproving(true);
+                            setApproveError("");
+                            void desk.approveGate(sel.id).then(() => {
+                              setApproveOk("Gate approved. TFC holds locked. Day 1–5 dates written.");
+                            }).catch((e: unknown) => {
+                              setApproveError(e instanceof Error ? e.message : "Approval failed. Retry Approve gate / lock holds.");
+                            }).finally(() => setApproving(false));
+                          }}>Retry Approve</button>
+                        </div>
+                      ) : null}
+                      {approveOk ? <p data-testid="uprm-approve-success" className="mt-2 text-xs font-bold text-[var(--green)]">{approveOk}</p> : null}
+                    </div>
+                  ) : null}
                 </div>
                 <div className="flex justify-between gap-2"><dt>Feasibility</dt><dd>{sel.score >= 74 ? "Strong" : sel.score >= 68 ? "Workable" : "Weak — hold at gate"}</dd></div>
                 <div>
@@ -1107,6 +1153,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                   <div key={d} className={`rounded-2xl border bg-black/25 px-1 py-3 text-center ${st.cls.split(" ")[1]}`}>
                     <p className="font-cond text-lg font-bold leading-none sm:text-xl">{d}</p>
                     <p className="mt-1 text-[11px] font-bold text-[var(--muted)]">{date || "Date set when gate opens"}</p>
+                    {!date ? <p className="mt-1 text-[11px] font-extrabold text-[var(--muted)]">WAITING APPROVAL</p> : null}
                     <p className="mt-1 text-[11px] font-bold text-[var(--muted)]">cap {gbp(dailyCap)}</p>
                     <p className={`text-[11px] font-extrabold ${st.cls.split(" ")[0]}`}>{st.label}</p>
                   </div>

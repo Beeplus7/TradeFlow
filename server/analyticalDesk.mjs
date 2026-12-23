@@ -80,16 +80,19 @@ function buildAnalyticalSummary(j) {
 }
 
 function mapJourneyRow(j, ordinal, heldTfc = 0) {
-  const idx = stageToIndex(j.current_stage);
+  const awaiting = (j.gate_status || 'hold') === 'awaiting_approval' && !j.day1_date;
+  const idx = awaiting ? stageToIndex('assessment') : stageToIndex(j.current_stage);
   const summary = buildAnalyticalSummary(j);
   const dayDates = [j.day1_date, j.day2_date, j.day3_date, j.day4_date, j.day5_date];
   const pretty = formatDayLabel(j.current_stage, j);
   const stageDate = dateForStage(j, j.current_stage);
-  const stageLabel = pretty
-    ? stageDate
-      ? pretty
-      : `${pretty} · ${waitingDateLabel()}`
-    : STAGES_UI[idx] || 'Ignition';
+  const stageLabel = awaiting
+    ? 'Assessment'
+    : pretty
+      ? stageDate
+        ? pretty
+        : `${pretty} · ${waitingDateLabel()}`
+      : STAGES_UI[idx] || 'Ignition';
   return {
     id: j.id,
     letter: letterForIndex(ordinal),
@@ -111,7 +114,7 @@ function mapJourneyRow(j, ordinal, heldTfc = 0) {
     status_line:
       j.stage_status === 'paused'
         ? `Paused at ${stageLabel} — place saved in Supabase.`
-        : j.current_stage === 'assessment' && (j.gate_status || 'hold') === 'awaiting_approval'
+        : awaiting
           ? `Assessment gate OPEN AWAITING APPROVAL — score ${Number(j.assessment_score) || 0}%.`
           : j.current_stage === 'assessment'
             ? `Assessment HOLD ${Number(j.assessment_score) || 0}% — Date set when gate opens.`

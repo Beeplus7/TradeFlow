@@ -188,39 +188,93 @@ export async function pauseAssessmentScan(userId, journeyId) {
   return { ok: true, journey: data };
 }
 
+function approveMessage(error) {
+  const map = {
+    journey_forbidden: 'This journey is not on your account.',
+    not_at_assessment: 'This journey is not ready for approval yet. Open Trade Journey and wait for the Assessment card.',
+    score_expired: 'The assessment score expired. Keep scanning for a fresh score, then approve.',
+    gate_not_awaiting_approval: 'The gate is not open for approval. Keep scanning until the score is 68% or higher.',
+    approval_expired: 'The 12-hour approval window closed. Keep scanning for a fresh score, then approve.',
+    score_below_gate: 'The score is under 68%. Keep scanning or re-plan before approving.',
+    insufficient_tfc: 'Not enough TFC to lock holds. Buy a pack, then retry Approve.',
+    fire_paused: 'New FIRE is paused by TradeFlow admin. Existing journeys keep running.',
+  };
+  return map[error] || 'Approval failed. Retry Approve gate / lock holds.';
+}
+
+function failApprove(error, extra = {}) {
+  return { ok: false, error, message: approveMessage(error), ...extra };
+}
+
 export async function approveAssessmentGate(userId, journeyId) {
   const sb = getServiceSupabase();
   const gate = await schemaOrBlocked(sb);
   if (!gate.ok) return gate;
   const journey = await loadOwnedJourney(sb, userId, journeyId);
-  if (!journey) return { ok: false, error: 'journey_forbidden', status: 403 };
-  if (journey.current_stage !== 'assessment') {
-    return { ok: false, error: 'not_at_assessment' };
+  if (!journey) return failApprove('journey_forbidden', { status: 403 });
+
+  if (journey.gate_status === 'approved' && journey.day1_date) {
+    return { ok: true, journey, idempotent: true };
   }
-  if (scoreIsExpired(journey.score_expires_at) || journey.gate_status === 'expired') {
+
+  const atApprovalStage =
+    journey.current_stage === 'assessment' ||
+    (journey.current_stage === 'simulation' && journey.gate_status === 'awaiting_approval') ||
+    journey.gate_status === 'approved';
+  if (!atApprovalStage) {
+    return failApprove('not_at_assessment');
+  }
+
+  const approvalOpen =
+    journey.gate_status === 'awaiting_approval' &&
+    journey.approval_expires_at &&
+    new Date(journey.approval_expires_at).getTime() > Date.now();
+  if (!approvalOpen && (scoreIsExpired(journey.score_expires_at) || journey.gate_status === 'expired')) {
     await sb
       .from('captain_journeys')
       .update({ gate_status: 'expired', approval_expires_at: null })
       .eq('id', journeyId);
-    return { ok: false, error: 'score_expired', needs_scan: true };
+    return failApprove(journey.gate_status === 'expired' ? 'approval_expired' : 'score_expired', { needs_scan: true });
   }
-  if (journey.gate_status !== 'awaiting_approval') {
-    return { ok: false, error: 'gate_not_awaiting_approval' };
+  if (journey.gate_status !== 'awaiting_approval' && journey.gate_status !== 'approved') {
+    return failApprove('gate_not_awaiting_approval');
   }
   if (journey.approval_expires_at && new Date(journey.approval_expires_at).getTime() <= Date.now()) {
     await sb
       .from('captain_journeys')
       .update({ gate_status: 'expired', approval_expires_at: null })
       .eq('id', journeyId);
-    return { ok: false, error: 'approval_expired', needs_scan: true };
+    return failApprove('approval_expired', { needs_scan: true });
   }
   if (Number(journey.assessment_score) < 68) {
-    return { ok: false, error: 'score_below_gate' };
+    return failApprove('score_below_gate');
   }
 
-  const { placeTfcHolds } = await captainApi();
-  const holds = await placeTfcHolds(userId, journeyId, journey.amount_gbp);
-  if (!holds.ok) return holds;
+  if (journey.current_stage === 'simulation' && journey.gate_status === 'awaiting_approval') {
+    await sb
+      .from('captain_journeys')
+      .update({ current_stage: 'assessment', stage_status: 'active' })
+      .eq('id', journeyId)
+      .eq('user_id', userId);
+  }
+
+  const { data: existingHolds } = await sb
+    .from('tfc_holds')
+    .select('id, amount_tfc, status')
+    .eq('user_id', userId)
+    .eq('journey_id', journeyId)
+    .eq('status', 'active');
+  let holds = { ok: true, holds: existingHolds ?? [], idempotent: Boolean(existingHolds?.length) };
+  if (!existingHolds?.length) {
+    const { placeTfcHolds } = await captainApi();
+    holds = await placeTfcHolds(userId, journeyId, journey.amount_gbp);
+    if (!holds.ok) {
+      return {
+        ...holds,
+        message: holds.message || approveMessage(holds.error),
+      };
+    }
+  }
 
   const generated = generateJourneyDates(new Date(), journey.market || 'crypto');
   const dates = {
@@ -247,7 +301,7 @@ export async function approveAssessmentGate(userId, journeyId) {
     .eq('user_id', userId)
     .select('*')
     .single();
-  if (error) return { ok: false, error: error.message };
+  if (error) return { ok: false, error: error.message, message: 'Approval could not write Day 1–5 dates. Retry Approve.' };
   await sb.from('captain_journey_events').insert({
     journey_id: journeyId,
     user_id: userId,
@@ -271,9 +325,9 @@ export async function runDueAssessmentScans(now = new Date()) {
   const { data: rows } = await sb
     .from('captain_journeys')
     .select('*')
-    .eq('current_stage', 'assessment')
     .in('status', ['active', 'paused'])
     .is('deleted_at', null)
+    .or('current_stage.eq.assessment,gate_status.eq.awaiting_approval')
     .limit(50);
 
   let scanned = 0;
@@ -284,7 +338,7 @@ export async function runDueAssessmentScans(now = new Date()) {
       journey.gate_status === 'awaiting_approval' &&
       journey.approval_expires_at &&
       new Date(journey.approval_expires_at).getTime() <= now.getTime();
-    if (approvalExpired || (expiredScore && journey.gate_status === 'awaiting_approval')) {
+    if (approvalExpired) {
       await sb
         .from('captain_journeys')
         .update({ gate_status: 'expired', approval_expires_at: null })
