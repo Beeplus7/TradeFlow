@@ -28,7 +28,7 @@ async function apiPost(path: string, token: string, body?: unknown) {
     body: body ? JSON.stringify(body) : undefined,
   });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+  if (!r.ok) throw new Error(j.message || j.error || `HTTP ${r.status}`);
   return j;
 }
 
@@ -76,6 +76,7 @@ export function useAnalyticalDesk(token: string | null) {
   }, [token, load]);
 
   const journeys = desk?.analytical?.journeys ?? [];
+  const abandonedJourneys = desk?.analytical?.abandoned_journeys ?? [];
   const selected = useMemo(
     () => journeys.find((j) => j.id === selectedId) ?? desk?.analytical?.selected_journey ?? journeys[0],
     [journeys, selectedId, desk],
@@ -122,6 +123,28 @@ export function useAnalyticalDesk(token: string | null) {
     await load();
   }, [token, load]);
 
+  const abandonJourney = useCallback(async (journeyId: string) => {
+    if (!token) return;
+    await apiPost(`/api/captain/journeys/${journeyId}/abandon`, token);
+    try {
+      if (window.localStorage.getItem('tradeflow_selected_journey') === journeyId) {
+        window.localStorage.removeItem('tradeflow_selected_journey');
+      }
+    } catch { /* ignore */ }
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('journey') === journeyId) {
+      url.searchParams.delete('journey');
+      window.history.replaceState({}, '', url.toString());
+    }
+    await load();
+  }, [token, load]);
+
+  const deleteAbandonedJourney = useCallback(async (journeyId: string, confirm: string) => {
+    if (!token) return;
+    await apiPost(`/api/captain/journeys/${journeyId}/delete`, token, { confirm });
+    await load();
+  }, [token, load]);
+
   const killSwitch = useCallback(async () => {
     if (!token) return;
     await killSwitchApi(origin, token);
@@ -162,6 +185,7 @@ export function useAnalyticalDesk(token: string | null) {
     error,
     retry: load,
     journeys,
+    abandonedJourneys,
     selected,
     feed,
     signals,
@@ -171,6 +195,8 @@ export function useAnalyticalDesk(token: string | null) {
     ignite,
     pauseJourney,
     resumeJourney,
+    abandonJourney,
+    deleteAbandonedJourney,
     killSwitch,
     killed,
     setKilled,

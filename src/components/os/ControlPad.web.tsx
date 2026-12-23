@@ -121,6 +121,13 @@ export function ControlPad() {
           amount: Number(selected.amount_gbp) || 0,
           target: Number(selected.target_return_gbp) || 0,
         });
+      } else {
+        setJourney(null);
+        try {
+          window.localStorage.removeItem('tradeflow_selected_journey');
+        } catch {
+          /* ignore */
+        }
       }
       setTfc(Number(desk?.tfc?.available_tfc) || 0);
       const bots = Array.isArray(desk?.bots) ? desk.bots : [];

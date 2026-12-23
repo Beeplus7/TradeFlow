@@ -1,7 +1,7 @@
 import { getServiceSupabase } from './supabaseAdmin.mjs';
 import { captainSchemaReady } from './captainSchema.mjs';
 import { loadProductionGates } from './productionGates.mjs';
-import { igniteCaptain } from './captainIgnition.mjs';
+import { igniteCaptain, listAbandonedJourneys } from './captainIgnition.mjs';
 import { journeyMoney, journeyNameForIndex, letterForIndex } from './journeyLetters.mjs';
 import { dateForStage, formatDayLabel, waitingDateLabel } from './journeyDates.mjs';
 
@@ -281,6 +281,7 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
   let journeys = [];
   let selected = null;
   let journeyFeed = [];
+  let abandonedJourneys = [];
 
   if (schemaReady) {
     const [{ data: rows }, { data: holdRows }] = await Promise.all([
@@ -289,6 +290,7 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
         .select('*')
         .eq('user_id', userId)
         .neq('status', 'abandoned')
+        .is('deleted_at', null)
         .order('created_at', { ascending: true })
         .limit(20),
       sb
@@ -315,6 +317,8 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
       selected = mapJourneyRow(pick, ord >= 0 ? ord : 0, heldByJourney[pick.id] || 0);
       journeyFeed = await loadJourneyFeed(sb, userId, pick.id);
     }
+    const abandoned = await listAbandonedJourneys(userId);
+    abandonedJourneys = abandoned.journeys ?? [];
   } else {
     base.captain = { schema_pending: true, gate: 'backup_before_ddl' };
   }
@@ -338,6 +342,7 @@ export async function enrichAnalyticalDesk(userId, base, opts = {}) {
     },
     analytical: {
       journeys,
+      abandoned_journeys: abandonedJourneys,
       selected_journey: selected,
       journey_feed: journeyFeed,
       stages_ui: STAGES_UI,
@@ -364,7 +369,7 @@ export async function loadJourneyFeedForId(userId, journeyId) {
     .eq('user_id', userId)
     .eq('id', journeyId)
     .maybeSingle();
-  if (!j) return { ok: false, error: 'not_found' };
+  if (!j || j.deleted_at) return { ok: false, error: 'not_found' };
   const feed = await loadJourneyFeed(sb, userId, journeyId);
   return { ok: true, journey: mapJourneyRow(j, 0), feed };
 }
@@ -376,11 +381,14 @@ export async function pauseJourneyById(userId, journeyId) {
   }
   const { data: j } = await sb
     .from('captain_journeys')
-    .select('id, current_stage, status')
+    .select('id, current_stage, status, deleted_at')
     .eq('id', journeyId)
     .eq('user_id', userId)
     .maybeSingle();
   if (!j) return { ok: false, error: 'journey_forbidden' };
+  if (j.deleted_at || j.status === 'abandoned' || j.status === 'completed') {
+    return { ok: false, error: 'journey_closed' };
+  }
   const { error } = await sb
     .from('captain_journeys')
     .update({
@@ -416,11 +424,14 @@ export async function resumeJourneyById(userId, journeyId) {
   }
   const { data: j } = await sb
     .from('captain_journeys')
-    .select('id, current_stage, status')
+    .select('id, current_stage, status, deleted_at')
     .eq('id', journeyId)
     .eq('user_id', userId)
     .maybeSingle();
   if (!j) return { ok: false, error: 'journey_forbidden' };
+  if (j.deleted_at || j.status === 'abandoned' || j.status === 'completed') {
+    return { ok: false, error: 'journey_closed' };
+  }
   await sb
     .from('captain_journeys')
     .update({
@@ -470,6 +481,7 @@ export async function listAnalyticalJourneys(userId) {
     .select('*')
     .eq('user_id', userId)
     .neq('status', 'abandoned')
+    .is('deleted_at', null)
     .order('created_at', { ascending: true })
     .limit(20);
   return { ok: true, journeys: (rows ?? []).map((j, i) => mapJourneyRow(j, i)) };

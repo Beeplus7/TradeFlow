@@ -12,6 +12,7 @@ export type DeskPayload = {
   bots?: { slug: string; name: string; status: string; fired_count: number }[];
   analytical?: {
     journeys: ApiJourney[];
+    abandoned_journeys?: AbandonedJourney[];
     selected_journey: ApiJourney | null;
     journey_feed: ApiFeedRow[];
     elite: {
@@ -24,6 +25,18 @@ export type DeskPayload = {
   };
   gates?: Record<string, string>;
   error?: string;
+};
+
+export type AbandonedJourney = {
+  id: string;
+  status: string;
+  market: string | null;
+  amount_gbp: number | null;
+  target_return_gbp: number | null;
+  current_stage: string;
+  stage_label: string;
+  abandoned_at: string | null;
+  label: string;
 };
 
 export type ApiJourney = {

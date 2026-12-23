@@ -125,6 +125,17 @@ export default function App() {
   const token = useMemberToken();
   const [journeyId, setJourneyId] = useState<string | null>(null);
   const [journeys, setJourneys] = useState<Array<ApiJourney & { name?: string; letter?: string }>>([]);
+  const [abandonedJourneys, setAbandonedJourneys] = useState<Array<{
+    id: string;
+    label: string;
+    market?: string | null;
+    amount_gbp?: number | null;
+    target_return_gbp?: number | null;
+    stage_label?: string;
+    abandoned_at?: string | null;
+  }>>([]);
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [deleteTyped, setDeleteTyped] = useState("");
   const [holdsByJourney, setHoldsByJourney] = useState<Record<string, number>>({});
   const [heldTotalAll, setHeldTotalAll] = useState(0);
   const [confirmNew, setConfirmNew] = useState<null | {
@@ -233,6 +244,15 @@ export default function App() {
         apiGet<{
           journey: ApiJourney | null;
           journeys?: Array<ApiJourney & { name?: string; letter?: string }>;
+          abandoned_journeys?: Array<{
+            id: string;
+            label: string;
+            market?: string | null;
+            amount_gbp?: number | null;
+            target_return_gbp?: number | null;
+            stage_label?: string;
+            abandoned_at?: string | null;
+          }>;
           holds_by_journey?: Record<string, number>;
           held_total_tfc?: number;
           profile?: { display_name?: string };
@@ -243,6 +263,7 @@ export default function App() {
       applyWallet(wallet);
       setFirePaused(Boolean(ctx.pause_new_fire));
       setJourneys(ctx.journeys ?? []);
+      setAbandonedJourneys(ctx.abandoned_journeys ?? []);
       setHoldsByJourney(ctx.holds_by_journey ?? {});
       setHeldTotalAll(Number(ctx.held_total_tfc ?? wallet.held ?? 0));
       if (ctx.journey) {
@@ -656,7 +677,18 @@ export default function App() {
     document.getElementById("captain")?.scrollIntoView({ behavior: "smooth" });
   }
 
-  function abandonJourney() {
+  async function abandonJourney() {
+    const id = journeyId;
+    if (token && id) {
+      try {
+        await apiPost(`/api/captain/journeys/${id}/abandon`, token);
+      } catch (e) {
+        const err = e as { message?: string; body?: { message?: string; error?: string } };
+        setConfirmAbandon(false);
+        setNotice(err.body?.message || err.message || "abandon_failed");
+        return;
+      }
+    }
     rememberJourney("Journey abandoned — ledger kept");
     releaseHolds();
     setHoldsPlaced(false);
@@ -668,8 +700,15 @@ export default function App() {
     setAssessmentScore(0);
     setExplainerRepeat(false);
     setCustomMode("");
+    setJourneyId(null);
     setStep("idle");
-    setNotice("Journey abandoned. Your TFC wallet and ledger history are untouched.");
+    try {
+      if (id && window.localStorage.getItem("tradeflow_selected_journey") === id) {
+        window.localStorage.removeItem("tradeflow_selected_journey");
+      }
+    } catch { /* ignore */ }
+    setNotice("Journey abandoned. Holds released. Hidden from the UPRM timeline. History kept — delete it from Abandoned journeys if you want.");
+    if (token) await syncProduction();
   }
 
   function advanceDay() {
@@ -803,6 +842,61 @@ export default function App() {
                 {notice}
               </p>
             ) : null}
+            {abandonedJourneys.length ? (
+              <div data-testid="captain-abandoned-section" className="mx-auto mt-5 max-w-md rounded-2xl border border-white/15 bg-[var(--navy)] p-4 text-left">
+                <p className="text-xs font-black tracking-widest text-[var(--gold)]">ABANDONED JOURNEYS</p>
+                <p className="mt-1 text-xs font-semibold text-[var(--muted)]">Hidden from the main timeline. Delete only if you want them gone from your view. TFC ledger stays.</p>
+                <div className="mt-3 grid gap-3">
+                  {abandonedJourneys.map((row) => (
+                    <article key={row.id} className="rounded-xl border border-white/10 bg-white/[.04] p-3">
+                      <p className="text-sm font-extrabold">{row.label}</p>
+                      <p className="mt-1 text-xs font-semibold text-[var(--muted)]">
+                        {String(row.market || "scan")} · £{Number(row.amount_gbp || 0).toFixed(2)} · target +£{Number(row.target_return_gbp || 0).toFixed(2)} · {row.stage_label || "stage"} · {row.abandoned_at ? new Date(row.abandoned_at).toLocaleString() : "date unknown"}
+                      </p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button type="button" data-testid="captain-delete-abandoned" className="rounded-full bg-[var(--bad)] px-3 py-1.5 text-xs font-black text-[var(--navy)]" onClick={() => { setDeleteId(row.id); setDeleteTyped(""); }}>
+                          Delete permanently
+                        </button>
+                        <button type="button" className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-extrabold" onClick={() => { setDeleteId(null); setDeleteTyped(""); setNotice("Abandoned journey kept."); }}>
+                          Keep abandoned
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+                {deleteId ? (
+                  <div data-testid="captain-delete-confirm" className="mt-3 rounded-xl border border-[var(--bad)]/50 p-3">
+                    <p className="text-xs font-extrabold">Delete this abandoned journey from your view?</p>
+                    <p className="mt-1 text-xs font-semibold text-[var(--muted)]">Journey, feed, score history, and Day dates leave your view. TFC ledger and wallet history stay. Type DELETE to confirm.</p>
+                    <input data-testid="captain-delete-type" value={deleteTyped} onChange={(e) => setDeleteTyped(e.target.value)} placeholder="Type DELETE" className="mt-2 w-full rounded-lg border border-white/20 bg-black/30 px-3 py-2 text-xs font-bold" />
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        data-testid="captain-delete-confirm-btn"
+                        disabled={deleteTyped !== "DELETE" || !token}
+                        className="rounded-full bg-[var(--bad)] px-3 py-1.5 text-xs font-black text-[var(--navy)] disabled:opacity-40"
+                        onClick={() => {
+                          if (!token || deleteTyped !== "DELETE" || !deleteId) return;
+                          void apiPost(`/api/captain/journeys/${deleteId}/delete`, token, { confirm: deleteTyped })
+                            .then(async () => {
+                              setDeleteId(null);
+                              setDeleteTyped("");
+                              setNotice("Abandoned journey deleted from your view. Wallet ledger stays.");
+                              await syncProduction();
+                            })
+                            .catch((e) => setNotice(e instanceof Error ? e.message : "delete_failed"));
+                        }}
+                      >
+                        Delete permanently
+                      </button>
+                      <button type="button" className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-extrabold" onClick={() => { setDeleteId(null); setDeleteTyped(""); }}>
+                        Keep abandoned
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <p className="mt-6 text-xs font-bold tracking-widest text-[var(--muted)]">
               {step === "idle" ? "ENGINE COLD — READY WHEN YOU ARE" : paused ? `PAUSED AT ${STAGES[activeStage].toUpperCase()} — PLACE SAVED` : step === "result" ? "JOURNEY PLOTTED — SEE THE CAPTAIN'S CARD" : "ENGINE RUNNING — CAPTAIN IS TALKING"}
             </p>
@@ -928,13 +1022,14 @@ export default function App() {
                       <Play size={13} strokeWidth={3} /> Continue
                     </button>
                   )}
-                  {journeyActive && (confirmAbandon ? (
+                  {journeyActive && ["ignition", "market_scan", "simulation", "assessment", "tfc_holds"].includes(currentStage) && (confirmAbandon ? (
                     <>
-                      <button onClick={abandonJourney} className="rounded-full bg-[var(--bad)] px-3.5 py-1.5 text-xs font-black text-[var(--navy)]">Confirm abandon</button>
+                      <button data-testid="captain-abandon-confirm" onClick={() => void abandonJourney()} className="rounded-full bg-[var(--bad)] px-3.5 py-1.5 text-xs font-black text-[var(--navy)]">Confirm abandon</button>
                       <button onClick={() => setConfirmAbandon(false)} className="rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-extrabold">Keep journey</button>
+                      <p className="basis-full text-[11px] font-semibold text-[var(--muted)]">Holds will be released. Journey hides from UPRM. History kept. You can delete it later from Abandoned journeys.</p>
                     </>
                   ) : (
-                    <button onClick={() => setConfirmAbandon(true)} className="flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-extrabold transition hover:bg-white/20">
+                    <button data-testid="captain-abandon" onClick={() => setConfirmAbandon(true)} className="flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-extrabold transition hover:bg-white/20">
                       <X size={13} strokeWidth={3} /> Abandon journey
                     </button>
                   ))}

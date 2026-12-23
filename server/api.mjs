@@ -61,6 +61,8 @@ import {
   recordCaptainBotFire,
   resumeCaptain,
   resumeJourneyByIdCaptain,
+  abandonJourneyByIdCaptain,
+  deleteAbandonedJourneyByIdCaptain,
 } from './captainIgnition.mjs';
 import {
   approveAssessmentGate,
@@ -917,6 +919,36 @@ async function handleApiRequest(req, res) {
     const result = await resumeJourneyByIdCaptain(userId, journeyResume[1]);
     const resumeCode = result.ok ? 200 : result.status === 403 ? 403 : 409;
     return json(req, res, resumeCode, result);
+  }
+
+  const journeyAbandon = url.match(/^\/api\/captain\/journeys\/([^/]+)\/abandon$/);
+  if (journeyAbandon && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    const result = await abandonJourneyByIdCaptain(userId, journeyAbandon[1]);
+    const abandonCode = result.ok ? 200 : result.status === 403 ? 403 : 409;
+    return json(req, res, abandonCode, result);
+  }
+
+  const journeyDelete = url.match(/^\/api\/captain\/journeys\/([^/]+)\/delete$/);
+  if (journeyDelete && req.method === 'POST') {
+    if (!memberEmail) {
+      return json(req, res, 401, clientError('invalid_session', 'Unauthorized'));
+    }
+    const userId = getMemberSupabaseUserId(memberEmail);
+    if (!userId) return json(req, res, 409, { ok: false, error: 'supabase_user_not_linked' });
+    let body = {};
+    try {
+      body = await readJsonBody(req);
+    } catch {
+      body = {};
+    }
+    const result = await deleteAbandonedJourneyByIdCaptain(userId, journeyDelete[1], body.confirm);
+    const deleteCode = result.ok ? 200 : result.status === 403 ? 403 : result.status === 404 ? 404 : 409;
+    return json(req, res, deleteCode, result);
   }
 
   if ((url === '/api/elite/signals' || url === '/elite/signals') && req.method === 'GET') {

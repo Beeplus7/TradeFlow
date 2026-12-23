@@ -161,6 +161,7 @@ export async function loadUpRmDesk(userId, opts = {}) {
         .select('*')
         .eq('user_id', userId)
         .neq('status', 'abandoned')
+        .is('deleted_at', null)
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle(),

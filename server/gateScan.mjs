@@ -27,6 +27,7 @@ async function loadOwnedJourney(sb, userId, journeyId) {
     .eq('id', journeyId)
     .eq('user_id', userId)
     .maybeSingle();
+  if (!data || data.deleted_at || data.status === 'abandoned') return null;
   return data;
 }
 
@@ -272,6 +273,7 @@ export async function runDueAssessmentScans(now = new Date()) {
     .select('*')
     .eq('current_stage', 'assessment')
     .in('status', ['active', 'paused'])
+    .is('deleted_at', null)
     .limit(50);
 
   let scanned = 0;

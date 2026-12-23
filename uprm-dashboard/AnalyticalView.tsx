@@ -108,7 +108,7 @@ const SCAN_POOL: Omit<Signal, "id" | "ago">[] = [
 ];
 
 import type { AnalyticalDesk } from './useAnalyticalDesk';
-import type { ApiFeedRow, ApiJourney, ApiSignal } from './deskTypes';
+import type { AbandonedJourney, ApiFeedRow, ApiJourney, ApiSignal } from './deskTypes';
 
 const GUARDIAN_TRIPS = [8, 15, 25] as const;
 
@@ -278,6 +278,90 @@ function FireIgnitionControl({
 const padIconClass =
   "relative grid h-10 w-10 shrink-0 place-items-center rounded-lg border border-white/15 bg-white/5 text-[var(--gold2)] no-underline transition hover:border-[var(--gold)] hover:bg-[var(--gold)] hover:text-[#14100A]";
 
+function formatAbandonedAt(value?: string | null) {
+  if (!value) return "date unknown";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "date unknown";
+  return d.toLocaleString([], { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+function AbandonedJourneysPanel({
+  rows,
+  live,
+  desk,
+  onNotice,
+}: {
+  rows: AbandonedJourney[];
+  live: boolean;
+  desk?: AnalyticalDesk;
+  onNotice: (msg: string) => void;
+}) {
+  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [typed, setTyped] = useState("");
+  if (!rows.length) return null;
+  const current = rows.find((r) => r.id === deleteId) || null;
+  return (
+    <section aria-label="Abandoned journeys" data-testid="uprm-abandoned-section" className="w-full rounded-3xl border border-[var(--line)] bg-[var(--panel)] p-4 sm:p-6">
+      <h2 className="font-cond text-2xl font-bold uppercase tracking-wide">Abandoned journeys</h2>
+      <p className="mt-1 text-xs font-bold text-[var(--muted)]">Hidden from the main timeline. History is kept until you delete. TFC ledger stays.</p>
+      <div className="mt-4 grid gap-3">
+        {rows.map((row) => (
+          <article key={row.id} data-testid={`uprm-abandoned-${row.id}`} className="rounded-2xl border border-white/10 bg-white/[.04] p-4">
+            <p className="font-cond text-lg font-extrabold">{row.label}</p>
+            <p className="mt-1 text-sm font-semibold text-[var(--muted)]">
+              {String(row.market || "scan")} · £{Number(row.amount_gbp || 0).toFixed(2)} · target +£{Number(row.target_return_gbp || 0).toFixed(2)} · abandoned at {row.stage_label} · {formatAbandonedAt(row.abandoned_at)}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button type="button" data-testid="uprm-delete-abandoned" className="rounded-lg bg-[var(--red)] px-3.5 py-2 text-sm font-extrabold text-white" onClick={() => { setDeleteId(row.id); setTyped(""); }}>
+                Delete permanently
+              </button>
+              <button type="button" className="rounded-lg border border-[var(--line)] bg-white/5 px-3.5 py-2 text-sm font-bold" onClick={() => { setDeleteId(null); setTyped(""); onNotice("Abandoned journey kept."); }}>
+                Keep abandoned
+              </button>
+            </div>
+          </article>
+        ))}
+      </div>
+      {current ? (
+        <div data-testid="uprm-delete-confirm" className="mt-4 rounded-2xl border border-[var(--red)]/60 bg-black/30 p-4">
+          <p className="text-sm font-extrabold">Delete this abandoned journey from your view?</p>
+          <p className="mt-2 text-xs font-semibold text-[var(--muted)]">
+            Journey, feed, score history, and Day dates will be removed from your view. TFC ledger and wallet history are not deleted. Type DELETE to confirm.
+          </p>
+          <input
+            data-testid="uprm-delete-type"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+            placeholder="Type DELETE"
+            className="mt-3 w-full rounded-lg border border-white/20 bg-black/40 px-3 py-2 text-sm font-bold"
+          />
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="uprm-delete-confirm-btn"
+              disabled={typed !== "DELETE"}
+              className="rounded-lg bg-[var(--red)] px-3.5 py-2 text-sm font-extrabold text-white disabled:opacity-40"
+              onClick={() => {
+                if (!live || !desk || typed !== "DELETE") return;
+                void desk.deleteAbandonedJourney(current.id, typed).then(() => {
+                  setDeleteId(null);
+                  setTyped("");
+                  onNotice("Abandoned journey deleted from your view. Wallet ledger stays.");
+                }).catch((e) => onNotice(e instanceof Error ? e.message : "delete_failed"));
+              }}
+            >
+              Delete permanently
+            </button>
+            <button type="button" data-testid="uprm-delete-keep" className="rounded-lg border border-[var(--line)] bg-white/5 px-3.5 py-2 text-sm font-bold" onClick={() => { setDeleteId(null); setTyped(""); }}>
+              Keep abandoned
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function openLaunchPad() {
   if (typeof window === "undefined") return;
   const origin = window.location.origin;
@@ -303,6 +387,7 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
   const [unread, setUnread] = useState(0);
   const [notice, setNotice] = useState("");
   const [fireConfirm, setFireConfirm] = useState(false);
+  const [abandonConfirm, setAbandonConfirm] = useState(false);
   const [savedNote, setSavedNote] = useState("Loading saved records…");
   const [tickCount, setTickCount] = useState(0);
   const settingsRec = useRef<string | null>(null);
@@ -534,6 +619,29 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
     flash(paused ? `${j.name} paused — blinking and feed ticks stopped.` : `${j.name} resumed — live feed ticking again.`);
   };
 
+  const prepStage = sel.stage < 5;
+  const abandonSelected = async () => {
+    if (!prepStage) {
+      flash(`${sel.name} has started trading. Abandon is only available in prep.`);
+      setAbandonConfirm(false);
+      return;
+    }
+    if (live && desk) {
+      try {
+        await desk.abandonJourney(sel.id);
+        setAbandonConfirm(false);
+        flash(`${sel.name} abandoned and removed from the UPRM timeline.`);
+      } catch (e) {
+        setAbandonConfirm(false);
+        flash(e instanceof Error ? e.message : "abandon_failed");
+      }
+      return;
+    }
+    setJourneys((js) => js.filter((j) => j.id !== sel.id));
+    setAbandonConfirm(false);
+    flash(`${sel.name} abandoned and removed from the timeline.`);
+  };
+
   const fireBot = (bot: string) => {
     if (live && desk) {
       const slug = BOT_NAME_TO_SLUG[bot] || bot.toLowerCase().replace(/\s+/g, "-");
@@ -639,6 +747,8 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
   const btnGhost = "rounded-lg border border-[var(--line)] bg-white/5 px-3.5 py-2 text-sm font-bold text-[var(--ink)] hover:border-[var(--gold)] hover:text-[var(--gold2)] transition";
   const card = "w-full rounded-3xl border border-[var(--line)] bg-[var(--panel)] shadow-[0_18px_50px_rgba(0,0,0,.45)]";
 
+  const abandonedRows = live && desk ? desk.abandonedJourneys : [];
+
   if (live && journeys.length === 0) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-[var(--navy)] px-6 text-[var(--ink)]">
@@ -656,6 +766,9 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
           <OsNavLink path="/app/trade-journey" className={`${btnGhost} inline-flex items-center gap-1.5 px-4 py-2 no-underline`}>
             <LayoutGrid size={15} /> Trade Journey
           </OsNavLink>
+        </div>
+        <div className="mt-6 w-full max-w-3xl">
+          <AbandonedJourneysPanel rows={abandonedRows} live={live} desk={desk} onNotice={setNotice} />
         </div>
       </div>
     );
@@ -815,6 +928,8 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
             </div>
           </section>
 
+          <AbandonedJourneysPanel rows={abandonedRows} live={live} desk={desk} onNotice={setNotice} />
+
           {/* ===== 3. TradeFlow Live Bot, stretched ===== */}
           <section aria-label="TradeFlow Live Bot" className={`${card} overflow-hidden`}>
             <div className="border-b border-[var(--line)] bg-gradient-to-b from-[var(--navy3)] to-[var(--panel)] p-4 sm:p-6">
@@ -868,7 +983,28 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
                 <button onClick={() => togglePause()} className={`${btnGhost} inline-flex items-center gap-1.5`}>
                   {sel.paused ? <><Play size={15} /> Resume</> : <><Pause size={15} /> Pause</>}
                 </button>
+                {prepStage ? (
+                  abandonConfirm ? (
+                    <>
+                      <button type="button" data-testid="uprm-abandon-confirm" onClick={() => void abandonSelected()} className="rounded-lg bg-[var(--red)] px-3.5 py-2 text-sm font-extrabold text-white">
+                        Confirm abandon
+                      </button>
+                      <button type="button" data-testid="uprm-abandon-keep" onClick={() => setAbandonConfirm(false)} className={btnGhost}>
+                        Keep journey
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" data-testid="uprm-abandon" onClick={() => setAbandonConfirm(true)} className={`${btnGhost} inline-flex items-center gap-1.5`}>
+                      <X size={15} /> Abandon journey
+                    </button>
+                  )
+                ) : null}
               </div>
+              {abandonConfirm && prepStage ? (
+                <p className="mt-2 text-xs font-bold text-[var(--muted)]">
+                  Abandon {sel.name}? Holds will be released. The journey leaves this UPRM timeline. History is kept, and you can then delete it from Abandoned journeys.
+                </p>
+              ) : null}
             </div>
 
             <div className="p-4 sm:p-6">
@@ -1090,6 +1226,11 @@ export default function AnalyticalView({ desk, production, memberToken }: Props)
             <div className="mt-3 flex flex-wrap gap-2">
               <button onClick={advanceStage} disabled={sel.paused || killed} className={`${btnGold} disabled:opacity-40`}>Advance Stage</button>
               <button onClick={() => togglePause()} className={btnGhost}>{sel.paused ? "Resume trade" : "Pause trade"}</button>
+              {prepStage ? (
+                <button type="button" data-testid="uprm-abandon-live" onClick={() => setAbandonConfirm(true)} className={btnGhost}>
+                  Abandon journey
+                </button>
+              ) : null}
             </div>
           </section>
 

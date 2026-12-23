@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { getServiceSupabase } from './supabaseAdmin.mjs';
 import { captainSchemaReady } from './captainSchema.mjs';
 import { journeyNameForIndex, letterForIndex, stageLabel } from './journeyLetters.mjs';
@@ -15,6 +16,50 @@ const STAGES = [
   'friday',
   'legacy_uprm',
 ];
+
+const PREP_STAGES = new Set(['ignition', 'market_scan', 'simulation', 'assessment', 'tfc_holds']);
+
+export function journeyIsPrepStage(stage) {
+  return PREP_STAGES.has(String(stage || 'ignition'));
+}
+
+export function journeyIsDeleted(row) {
+  return Boolean(row?.deleted_at);
+}
+
+function ownerHash(userId) {
+  return crypto.createHash('sha256').update(String(userId)).digest('hex');
+}
+
+function mapAbandonedJourney(row) {
+  return {
+    id: row.id,
+    status: row.status,
+    market: row.market,
+    amount_gbp: row.amount_gbp,
+    target_return_gbp: row.target_return_gbp,
+    current_stage: row.current_stage,
+    stage_label: stageLabel(row.current_stage),
+    abandoned_at: row.abandoned_at || row.paused_at || row.updated_at || row.created_at,
+    label: `${String(row.market || 'scan').toUpperCase()} · abandoned`,
+  };
+}
+
+export async function listAbandonedJourneys(userId) {
+  const sb = getServiceSupabase();
+  const gate = await schemaOrBlocked(sb);
+  if (!gate.ok) return gate;
+  const { data, error } = await sb
+    .from('captain_journeys')
+    .select('id, status, market, amount_gbp, target_return_gbp, current_stage, abandoned_at, paused_at, updated_at, created_at, deleted_at')
+    .eq('user_id', userId)
+    .eq('status', 'abandoned')
+    .is('deleted_at', null)
+    .order('abandoned_at', { ascending: false })
+    .limit(20);
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, journeys: (data ?? []).map(mapAbandonedJourney) };
+}
 
 /** PAPER/SIMULATOR scan — not live exchange prices. */
 const SCAN_PROTO = {
@@ -85,6 +130,7 @@ export async function loadCaptainContext(userId, selectedJourneyId = null) {
       .select('*')
       .eq('user_id', userId)
       .neq('status', 'abandoned')
+      .is('deleted_at', null)
       .order('created_at', { ascending: true })
       .limit(20),
     sb
@@ -92,6 +138,7 @@ export async function loadCaptainContext(userId, selectedJourneyId = null) {
       .select('id, market, amount_gbp, target_return_gbp, current_stage, status, created_at')
       .eq('user_id', userId)
       .neq('status', 'abandoned')
+      .is('deleted_at', null)
       .order('created_at', { ascending: false })
       .limit(20),
     sb
@@ -148,11 +195,14 @@ export async function loadCaptainContext(userId, selectedJourneyId = null) {
     assessmentScans = scans ?? [];
   }
 
+  const abandoned = await listAbandonedJourneys(userId);
+
   return {
     ok: true,
     profile: profileRes.data,
     journey: selected,
     journeys,
+    abandoned_journeys: abandoned.journeys ?? [],
     assessment_scans: assessmentScans,
     selected_journey_id: selected?.id || null,
     holds_by_journey: heldByJourney,
@@ -194,6 +244,7 @@ export async function igniteCaptain(userId, body = {}) {
     .select('id, status, current_stage, amount_gbp, target_return_gbp, assessment_score, created_at')
     .eq('user_id', userId)
     .neq('status', 'abandoned')
+    .is('deleted_at', null)
     .order('created_at', { ascending: true });
   const live = existing ?? [];
   if (live.length && !body.create_new) {
@@ -500,6 +551,7 @@ export async function listCaptainJourneys(userId) {
     )
     .eq('user_id', userId)
     .neq('status', 'abandoned')
+    .is('deleted_at', null)
     .order('created_at', { ascending: true })
     .limit(20);
   if (error) return { ok: false, error: error.message };
@@ -517,7 +569,7 @@ export async function getCaptainJourney(userId, journeyId) {
     .eq('id', journeyId)
     .maybeSingle();
   if (error) return { ok: false, error: error.message };
-  if (!data) return { ok: false, error: 'not_found', status: 404 };
+  if (!data || data.deleted_at) return { ok: false, error: 'not_found', status: 404 };
   const { data: events } = await sb
     .from('captain_journey_events')
     .select('id, stage, event_type, message, created_at')
@@ -562,6 +614,9 @@ export async function pauseJourneyByIdCaptain(userId, journeyId) {
     .eq('user_id', userId)
     .maybeSingle();
   if (!j) return { ok: false, error: 'journey_forbidden', status: 403 };
+  if (j.deleted_at || j.status === 'abandoned' || j.status === 'completed') {
+    return { ok: false, error: 'journey_closed', status: 409 };
+  }
   const { data, error } = await sb
     .from('captain_journeys')
     .update({
@@ -604,11 +659,14 @@ export async function resumeJourneyByIdCaptain(userId, journeyId) {
   if (!gate.ok) return gate;
   const { data: j } = await sb
     .from('captain_journeys')
-    .select('id')
+    .select('id, status, deleted_at')
     .eq('id', journeyId)
     .eq('user_id', userId)
     .maybeSingle();
   if (!j) return { ok: false, error: 'journey_forbidden', status: 403 };
+  if (j.deleted_at || j.status === 'abandoned' || j.status === 'completed') {
+    return { ok: false, error: 'journey_closed', status: 409 };
+  }
   await sb
     .from('captain_journeys')
     .update({
@@ -654,6 +712,177 @@ export async function resumeJourneyByIdCaptain(userId, journeyId) {
     /* non-blocking */
   }
   return { ok: true, journey: data };
+}
+
+export async function abandonJourneyByIdCaptain(userId, journeyId) {
+  const sb = getServiceSupabase();
+  const gate = await schemaOrBlocked(sb);
+  if (!gate.ok) return gate;
+  const { data: j } = await sb
+    .from('captain_journeys')
+    .select('*')
+    .eq('id', journeyId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (!j) return { ok: false, error: 'journey_forbidden', status: 403 };
+  if (j.deleted_at) return { ok: false, error: 'not_found', status: 404 };
+  if (j.status === 'abandoned') {
+    return { ok: true, journey: j, already_abandoned: true };
+  }
+  if (j.status === 'completed') {
+    return {
+      ok: false,
+      error: 'journey_completed',
+      status: 409,
+      message: 'This journey is already complete and stays on the record.',
+    };
+  }
+  if (!journeyIsPrepStage(j.current_stage)) {
+    return {
+      ok: false,
+      error: 'trading_started',
+      status: 409,
+      message: 'Trading has started. Abandon is only available while the journey is still in prep.',
+    };
+  }
+
+  const { releaseTfcHoldsForJourney } = await import('./tfcStripe.mjs');
+  const released = await releaseTfcHoldsForJourney(userId, journeyId);
+  if (!released.ok) return released;
+
+  const { data, error } = await sb
+    .from('captain_journeys')
+    .update({
+      status: 'abandoned',
+      stage_status: 'abandoned',
+      paused_at: new Date().toISOString(),
+      abandoned_at: new Date().toISOString(),
+    })
+    .eq('id', journeyId)
+    .eq('user_id', userId)
+    .select('*')
+    .single();
+  if (error) return { ok: false, error: error.message };
+
+  await sb.from('captain_journey_events').insert({
+    journey_id: journeyId,
+    user_id: userId,
+    stage: data.current_stage,
+    event_type: 'abandon',
+    message: 'Journey abandoned in prep — removed from the UPRM timeline. Ledger kept.',
+    payload: { released_tfc: Number(released.released || 0) },
+  });
+  await sb.from('uprm_timeline').insert({
+    user_id: userId,
+    event_type: 'journey_abandoned',
+    message: 'Captain journey abandoned before trading',
+    metadata: { journey_id: journeyId, stage: data.current_stage },
+  });
+  try {
+    const { createNotification } = await import('./notifications.mjs');
+    await createNotification({
+      userId,
+      category: 'journey',
+      title: 'Journey abandoned',
+      body: 'Prep journey hidden from the UPRM timeline. Holds released. History kept. You can delete it from Abandoned journeys.',
+      href: '/dashboard-preview',
+      metadata: { journey_id: journeyId },
+    });
+  } catch {
+    /* non-blocking */
+  }
+  return { ok: true, journey: data, released_tfc: Number(released.released || 0) };
+}
+
+export async function deleteAbandonedJourneyByIdCaptain(userId, journeyId, confirm) {
+  const sb = getServiceSupabase();
+  const gate = await schemaOrBlocked(sb);
+  if (!gate.ok) return gate;
+  if (String(confirm || '').trim() !== 'DELETE') {
+    return {
+      ok: false,
+      error: 'confirm_required',
+      status: 409,
+      message: 'Type DELETE to permanently remove this abandoned journey from your view.',
+    };
+  }
+  const { data: j } = await sb
+    .from('captain_journeys')
+    .select('*')
+    .eq('id', journeyId)
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (!j) return { ok: false, error: 'journey_forbidden', status: 403 };
+  if (j.deleted_at) return { ok: false, error: 'not_found', status: 404 };
+  if (j.status !== 'abandoned') {
+    return {
+      ok: false,
+      error: 'not_abandoned',
+      status: 409,
+      message: 'Only an abandoned journey can be deleted. Abandon it first if trading has not started.',
+    };
+  }
+  const { data: holds } = await sb
+    .from('tfc_holds')
+    .select('id, amount_tfc, released_tfc, status')
+    .eq('user_id', userId)
+    .eq('journey_id', journeyId)
+    .eq('status', 'active');
+  const held = (holds ?? []).reduce(
+    (s, h) => s + (Number(h.amount_tfc) - Number(h.released_tfc || 0)),
+    0,
+  );
+  if (held > 0) {
+    return {
+      ok: false,
+      error: 'holds_active',
+      status: 409,
+      message: 'This journey still has active TFC holds. Delete is blocked until holds are released.',
+    };
+  }
+
+  await sb.from('captain_journey_events').insert({
+    journey_id: journeyId,
+    user_id: userId,
+    stage: j.current_stage,
+    event_type: 'delete',
+    message: 'Abandoned journey deleted from user view. TFC ledger kept. Tombstone retained.',
+    payload: { method: 'soft_delete' },
+  });
+  await sb.from('uprm_timeline').insert({
+    user_id: userId,
+    event_type: 'journey_deleted',
+    message: 'Abandoned journey deleted from user view',
+    metadata: { journey_id: journeyId, method: 'soft_delete' },
+  });
+  try {
+    const { createNotification } = await import('./notifications.mjs');
+    await createNotification({
+      userId,
+      category: 'journey',
+      title: 'Abandoned journey deleted',
+      body: 'The journey left your Abandoned list. Wallet ledger history stays.',
+      href: '/dashboard-preview',
+      metadata: { journey_id: journeyId },
+    });
+  } catch {
+    /* non-blocking */
+  }
+
+  const { data, error } = await sb
+    .from('captain_journeys')
+    .update({
+      deleted_at: new Date().toISOString(),
+      deleted_by: userId,
+      deleted_owner_hash: ownerHash(userId),
+    })
+    .eq('id', journeyId)
+    .eq('user_id', userId)
+    .eq('status', 'abandoned')
+    .select('id, status, deleted_at, deleted_owner_hash')
+    .single();
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, journey: data, method: 'soft_delete' };
 }
 
 export async function recordCaptainBotFire(userId, botSlug, source) {
